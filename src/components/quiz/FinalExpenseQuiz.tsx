@@ -25,7 +25,31 @@ import {
 } from '@/lib/temp-tracking';
 import { formatPhoneForGHL } from '@/utils/phone-utils';
 import { getMetaCookies } from '@/lib/meta-capi-cookies';
-import { getTrustedFormCertUrl } from '@/components/tracking/TrustedForm';
+import { getTrustedFormCertUrl as getTrustedFormFieldValue } from '@/components/tracking/TrustedForm';
+import { useTrustedForm, getTrustedFormCertUrl, getLeadIdToken } from '@/hooks/useTrustedForm';
+
+// WO-1878: every inbound param (utm_*, s1–s5, id, placement, fbclid, test) is
+// kept for the session so it reaches the lead row and the GHL contact even if
+// the visitor navigates within the site before submitting.
+const FEX_TRACKING_PARAMS_KEY = 'fex_tracking_params';
+
+function captureTrackingParams(): Record<string, string> {
+  if (typeof window === 'undefined') return {};
+  const fromUrl: Record<string, string> = {};
+  new URLSearchParams(window.location.search).forEach((value, key) => {
+    if (value) fromUrl[key] = value;
+  });
+  if (Object.keys(fromUrl).length > 0) {
+    try { sessionStorage.setItem(FEX_TRACKING_PARAMS_KEY, JSON.stringify(fromUrl)); } catch {}
+    return fromUrl;
+  }
+  try {
+    const stored = sessionStorage.getItem(FEX_TRACKING_PARAMS_KEY);
+    return stored ? JSON.parse(stored) : {};
+  } catch {
+    return {};
+  }
+}
 
 interface QuizAnswer {
   [key: string]: any;
@@ -140,6 +164,8 @@ export const FinalExpenseQuiz = ({ skipOTP = false, onStepChange }: FinalExpense
   const [previousStep, setPreviousStep] = useState<string | null>(null);
   const [stepStartTime, setStepStartTime] = useState<number>(Date.now());
   const [previousStepTime, setPreviousStepTime] = useState<number>(0);
+  const [trackingParams, setTrackingParams] = useState<Record<string, string>>({});
+  const isTestLead = trackingParams.test === '1' || trackingParams.test === 'true';
 
   const getSessionId = (): string => {
     if (typeof window !== 'undefined') {
@@ -153,6 +179,9 @@ export const FinalExpenseQuiz = ({ skipOTP = false, onStepChange }: FinalExpense
 
   const questions = FINAL_EXPENSE_QUIZ_QUESTIONS;
   const totalSteps = questions.length;
+
+  // Load TrustedForm once the contact form (with its hidden field) is on screen.
+  useTrustedForm({ enabled: questions[currentStep]?.id === 'personalInfo' });
 
   useEffect(() => {
     if (onStepChange) {
@@ -185,6 +214,7 @@ export const FinalExpenseQuiz = ({ skipOTP = false, onStepChange }: FinalExpense
   useEffect(() => {
     const sessionId = `final_expense_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
     setQuizSessionId(sessionId);
+    setTrackingParams(captureTrackingParams());
     
     initializeTracking();
     trackPageView('SeniorSimple Final Expense Quote Quiz', '/final-expense-quote');
@@ -303,7 +333,8 @@ export const FinalExpenseQuiz = ({ skipOTP = false, onStepChange }: FinalExpense
 
         // Fire Meta Lead event
         try {
-          if (typeof window !== 'undefined' && window.fbq) {
+          // Test submits (?test=1) must not train the Meta pixel.
+          if (typeof window !== 'undefined' && window.fbq && !isTestLead) {
             window.fbq('track', 'Lead', {
               content_name: 'Final Expense Quote',
               content_category: 'lead_generation',
@@ -319,7 +350,9 @@ export const FinalExpenseQuiz = ({ skipOTP = false, onStepChange }: FinalExpense
         } catch {}
 
         // Capture TrustedForm certificate URL using helper function (more reliable)
-        const trustedFormCertUrl = getTrustedFormCertUrl() || '';
+        const trustedFormCertUrl =
+          getTrustedFormCertUrl() || answer.trustedFormCertUrl || getTrustedFormFieldValue() || '';
+        const jornayaLeadId = getLeadIdToken();
 
         // Capture Meta cookies for CAPI deduplication
         const metaCookies = getMetaCookies();
@@ -344,6 +377,12 @@ export const FinalExpenseQuiz = ({ skipOTP = false, onStepChange }: FinalExpense
             sessionId: getSessionId(),
             funnelType: 'final-expense-quote',
             trustedFormCertUrl: trustedFormCertUrl || null, // TrustedForm certificate URL
+            jornayaLeadId: jornayaLeadId || null,
+            // Express written consent: the submit button carries the TCPA
+            // disclosure, so clicking it is the consent act.
+            consent: answer.consent === true,
+            trackingParams,
+            isTest: isTestLead,
             metaCookies: {
               fbp: metaCookies.fbp,
               fbc: metaCookies.fbc,
