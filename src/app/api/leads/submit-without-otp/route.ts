@@ -14,6 +14,37 @@ const FEX_CONSENT_VERSION = 'ss-fex-quiz-v1';
 const FEX_CONSENT_TEXT =
   'By clicking "Get Your Free Quote", you provide your express written consent to receive communications from SeniorSimple.org and its marketing partners at the phone number and email address provided using automated technology, including calls, text messages and pre-recorded messages regarding insurance products or services that may be of interest. Consent is not required to purchase. Message and data rates may apply. You may opt out at any time.';
 
+// WO-1880: leads from the /fe/* funnels (ported from Final Expense Today) send
+// `feFunnel`. They reuse this exact FEX pipeline; the only differences are the
+// consent text actually shown on that page, the route recorded on the lead,
+// and the pixel the Lead CAPI event goes to.
+const FE_FUNNEL_PIXEL_ID = '24221789587508633';
+
+interface FeFunnelMeta {
+  route: string;
+  funnelType: string;
+  locale: 'en' | 'es';
+  consentVersion: string;
+  consentText: string;
+}
+
+function readFeFunnel(raw: unknown): FeFunnelMeta | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const s = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
+  const consentText = s(r.consentText, 2000);
+  const funnelType = s(r.funnelType, 80);
+  // Only accept our own namespace, and never a lead without the consent text.
+  if (!funnelType.startsWith('final-expense-fe-') || consentText.length < 50) return null;
+  return {
+    route: s(r.route, 80),
+    funnelType,
+    locale: r.locale === 'es' ? 'es' : 'en',
+    consentVersion: s(r.consentVersion, 40) || 'ss-fe-funnels-v1',
+    consentText,
+  };
+}
+
 const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id'] as const;
 
 /** fbc must be fb.1.<ms>.<fbclid>; the client falls back to the raw fbclid. */
@@ -451,6 +482,9 @@ export async function POST(request: NextRequest) {
     // ── WO-1878: FEX quiz capture (state from ZIP, consent, test flag,
     //    attribution, dedup) ───────────────────────────────────────────────
     const isFex = funnelType === 'final-expense-quote';
+    const feFunnel = isFex ? readFeFunnel(body.feFunnel) : null;
+    const consentVersion = feFunnel?.consentVersion ?? FEX_CONSENT_VERSION;
+    const consentText = feFunnel?.consentText ?? FEX_CONSENT_TEXT;
     const trackingParams: Record<string, string> =
       body.trackingParams && typeof body.trackingParams === 'object' ? body.trackingParams : {};
     const isTest = isFex && (body.isTest === true || trackingParams.test === '1' || trackingParams.test === 'true');
@@ -506,8 +540,9 @@ export async function POST(request: NextRequest) {
           fbclid: mergedUtm.fbclid || null,
           fb_login_id: body.metaCookies?.fbLoginId || null,
           tracking_params: trackingParams,
-          consent_version: FEX_CONSENT_VERSION,
-          consent_text: FEX_CONSENT_TEXT,
+          consent_version: consentVersion,
+          consent_text: consentText,
+          fe_funnel: feFunnel ? { route: feFunnel.route, funnel_type: feFunnel.funnelType, locale: feFunnel.locale } : null,
           consent_at: receivedAtIso,
         },
       });
@@ -1031,7 +1066,9 @@ export async function POST(request: NextRequest) {
         }
       } else {
         // Non-reverse-mortgage funnels: keep the inline path (unchanged behavior).
-        const funnelPixelId = getMetaPixelIdForFunnel(funnelType);
+        // WO-1880: /fe/* leads report to the pixel Campaign B optimizes on,
+        // never the FEX pixel a "final-expense" funnelType would otherwise pick.
+        const funnelPixelId = feFunnel ? FE_FUNNEL_PIXEL_ID : getMetaPixelIdForFunnel(funnelType);
         const capiResult = await sendLeadEvent({
           leadId: lead.id,
           eventId: body.capiEventId,
@@ -1114,11 +1151,14 @@ export async function POST(request: NextRequest) {
         metaAdId: mergedUtm.id || null,
         s4: mergedUtm.s4 || null,
         s5: mergedUtm.s5 || null,
-        leadSourceDetail: [mergedUtm.utm_campaign, mergedUtm.utm_term, mergedUtm.utm_content, mergedUtm.placement]
+        leadSourceDetail: [
+          ...(feFunnel ? [`fe/${feFunnel.route}`] : []),
+          mergedUtm.utm_campaign, mergedUtm.utm_term, mergedUtm.utm_content, mergedUtm.placement,
+        ]
           .map((v) => v || '')
           .join(' / '),
         receivedAtIso,
-        tcpaConsent: `version=${FEX_CONSENT_VERSION}; consent=${body.consent === true}; at=${receivedAtIso}; text="${FEX_CONSENT_TEXT}"`,
+        tcpaConsent: `version=${consentVersion}; consent=${body.consent === true}; at=${receivedAtIso}; text="${consentText}"`,
         tags,
       });
 

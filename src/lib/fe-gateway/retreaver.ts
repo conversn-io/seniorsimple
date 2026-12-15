@@ -108,15 +108,22 @@ function loadRetreaverScript(): Promise<boolean> {
 export async function resolveTrackingNumber(
   bundle: AttributionBundle,
   extraTags: Record<string, string> = {},
+  /**
+   * WO-1880: the /fe/* funnels run on their own Retreaver campaign and
+   * fallback line. Omit to keep the WO-843 gateway campaign + fallback.
+   */
+  opts: { campaignKey?: string; fallback?: ResolvedNumber } = {},
 ): Promise<ResolvedNumber> {
-  if (typeof window === 'undefined') return FALLBACK_RESOLVED;
+  const FALLBACK = opts.fallback ?? FALLBACK_RESOLVED;
+  const campaignKey = opts.campaignKey ?? RETREAVER.campaignKey;
+  if (typeof window === 'undefined' || !campaignKey) return FALLBACK;
 
   const loaded = await Promise.race([
     loadRetreaverScript(),
     new Promise<boolean>((r) => window.setTimeout(() => r(false), RETREAVER.timeoutMs)),
   ]);
 
-  if (!loaded || !window.Retreaver) return FALLBACK_RESOLVED;
+  if (!loaded || !window.Retreaver) return FALLBACK;
 
   const tags = toRetreaverTags(bundle, extraTags);
 
@@ -129,11 +136,11 @@ export async function resolveTrackingNumber(
     };
 
     // Hard ceiling — a hung request must not leave the CTA without a number.
-    window.setTimeout(() => finish(FALLBACK_RESOLVED), RETREAVER.timeoutMs);
+    window.setTimeout(() => finish(FALLBACK), RETREAVER.timeoutMs);
 
     try {
       const campaign = new window.Retreaver!.Campaign({
-        campaign_key: RETREAVER.campaignKey,
+        campaign_key: campaignKey,
       });
 
       campaign.request_number(
@@ -141,7 +148,7 @@ export async function resolveTrackingNumber(
         (num) => {
           try {
             const raw = num.get('number');
-            if (!raw) return finish(FALLBACK_RESOLVED);
+            if (!raw) return finish(FALLBACK);
             const e164 = raw.startsWith('+') ? raw : `+${raw.replace(/\D/g, '')}`;
             finish({
               e164,
@@ -149,13 +156,13 @@ export async function resolveTrackingNumber(
               tracked: true,
             });
           } catch {
-            finish(FALLBACK_RESOLVED);
+            finish(FALLBACK);
           }
         },
-        () => finish(FALLBACK_RESOLVED),
+        () => finish(FALLBACK),
       );
     } catch {
-      finish(FALLBACK_RESOLVED);
+      finish(FALLBACK);
     }
   });
 }

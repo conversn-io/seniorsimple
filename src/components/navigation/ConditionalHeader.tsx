@@ -5,6 +5,7 @@ import { Header } from './Header';
 import { FunnelHeader } from './FunnelHeader';
 import { useHeader } from '../../contexts/FooterContext';
 import { isGatewayPath } from '@/lib/fe-gateway/config';
+import { isFeFunnelPath } from '@/lib/fe-funnels/config';
 
 const ConditionalHeader = () => {
   const { headerType } = useHeader();
@@ -22,6 +23,11 @@ const ConditionalHeader = () => {
   // WO-843: FE gateways render their own Masthead — no site nav, so the page
   // keeps one primary action (call) with nothing to click away to.
   if (isGatewayPath(pathname)) {
+    return null;
+  }
+  // WO-1880: the /fe/* funnels (ported from Final Expense Today) render their
+  // own header and compliance footer.
+  if (isFeFunnelPath(pathname)) {
     return null;
   }
   if (headerType === 'none') return null;
