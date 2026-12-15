@@ -5,6 +5,29 @@ import { formatPhoneForGHL, formatE164, extractUSPhoneNumber } from '@/utils/pho
 import * as crypto from 'crypto';
 import { sendLeadEvent, getMetaPixelIdForFunnel } from '@/lib/meta-capi-service';
 import { validateAndRetainCertificate } from '@/lib/trustedform-api';
+import { stateFromZip } from '@/lib/zip-to-state';
+import { syncFexLeadToGhl, fexGhlConfigured, FEX_TAGS } from '@/lib/ghl/seniorsimple-fex';
+
+// WO-1878: version tag for the TCPA disclosure shown on the FEX quiz submit
+// button (QuizQuestion 'personal-info-with-benefits'). Bump when the copy changes.
+const FEX_CONSENT_VERSION = 'ss-fex-quiz-v1';
+const FEX_CONSENT_TEXT =
+  'By clicking "Get Your Free Quote", you provide your express written consent to receive communications from SeniorSimple.org and its marketing partners at the phone number and email address provided using automated technology, including calls, text messages and pre-recorded messages regarding insurance products or services that may be of interest. Consent is not required to purchase. Message and data rates may apply. You may opt out at any time.';
+
+const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id'] as const;
+
+/** fbc must be fb.1.<ms>.<fbclid>; the client falls back to the raw fbclid. */
+function normalizeFbc(fbc: string | null | undefined, fbclid: string | null | undefined): string | null {
+  if (fbc && fbc.startsWith('fb.')) return fbc;
+  const click = fbc || fbclid;
+  return click ? `fb.1.${Date.now()}.${click}` : null;
+}
+
+/** Lowest age in a range label like "50–59" or "80+"; null if not parseable. */
+function minAgeFromRange(range: unknown): number | null {
+  const m = String(range ?? '').match(/\d+/);
+  return m ? parseInt(m[0], 10) : null;
+}
 
 // Webhook URLs by funnel type
 const ANNUITY_GHL_WEBHOOK_URL = process.env.annuity_GHL_webhook || "https://services.leadconnectorhq.com/hooks/vTM82D7FNpIlnPgw6XNC/webhook-trigger/28ef726d-7ead-4cd2-aa85-dfc6192adfb6";
@@ -152,7 +175,8 @@ async function upsertLead(
   fallbackFirstName?: string | null,
   fallbackLastName?: string | null,
   trustedFormCertUrl?: string | null, // TrustedForm certificate URL (stored as trustedform_cert_url)
-  jornayaId?: string | null // Journaya Lead ID (stored in quiz_answers)
+  jornayaId?: string | null, // Journaya Lead ID (stored in quiz_answers)
+  extraLeadFields: Record<string, any> = {} // WO-1878: consent, is_test, fb_data, dedup, …
 ) {
   const verifiedAt = isVerified ? new Date().toISOString() : null;
   
@@ -301,6 +325,7 @@ async function upsertLead(
     utm_campaign: utmCampaign,
     jornaya_lead_id: resolvedJornayaId,
     trustedform_cert_url: resolvedTrustedFormCertUrl, 
+    ...extraLeadFields,
   };
   
   try {
@@ -423,6 +448,71 @@ export async function POST(request: NextRequest) {
     
     console.log('✅ Contact upserted:', contact.id);
 
+    // ── WO-1878: FEX quiz capture (state from ZIP, consent, test flag,
+    //    attribution, dedup) ───────────────────────────────────────────────
+    const isFex = funnelType === 'final-expense-quote';
+    const trackingParams: Record<string, string> =
+      body.trackingParams && typeof body.trackingParams === 'object' ? body.trackingParams : {};
+    const isTest = isFex && (body.isTest === true || trackingParams.test === '1' || trackingParams.test === 'true');
+    const zipState = isFex ? stateFromZip(zipCode || quizAnswers?.zipCode) : null;
+    const leadState: string | null = zipState?.state || state || null;
+    const leadStateName: string | null = zipState?.stateName || stateName || null;
+    const receivedAtIso = new Date().toISOString();
+
+    // Inbound params win over the client's UTM snapshot (they include s1–s5).
+    const mergedUtm: Record<string, any> = { ...(utmParams || {}) };
+    if (isFex) {
+      for (const k of UTM_KEYS) if (trackingParams[k]) mergedUtm[k] = trackingParams[k];
+      for (const k of ['s1', 's2', 's3', 's4', 's5', 'id', 'placement', 'fbclid']) {
+        if (trackingParams[k]) mergedUtm[k] = trackingParams[k];
+      }
+      if (body.metaCookies) {
+        body.metaCookies.fbc = normalizeFbc(body.metaCookies.fbc, mergedUtm.fbclid);
+      }
+    }
+
+    let fexDedup: any = null;
+    const fexLeadFields: Record<string, any> = {};
+    if (isFex) {
+      try {
+        const { data, error } = await callreadyQuizDb.rpc('sds_dedup_check', {
+          p_input: {
+            brand: 'seniorsimple.org',
+            funnel: 'final-expense-quote',
+            phone: formatE164(normalizedPhoneNumber),
+            email,
+            session_id: sessionId || null,
+          },
+        });
+        if (error) console.warn('[WO-1878] sds_dedup_check failed (treating as new):', error.message);
+        else fexDedup = data;
+      } catch (e) {
+        console.warn('[WO-1878] sds_dedup_check threw (treating as new):', e);
+      }
+      const ipForLead = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || request.headers.get('x-real-ip') || null;
+      Object.assign(fexLeadFields, {
+        consent: body.consent === true,
+        is_test: isTest,
+        utm_term: mergedUtm.utm_term || null,
+        utm_content: mergedUtm.utm_content || null,
+        ip_address: ipForLead,
+        is_duplicate: fexDedup?.disposition === 'DUPLICATE',
+        sds_identity_id: fexDedup?.identity_id || null,
+        sds_disposition: fexDedup?.disposition || null,
+        dup_of_lead_id: fexDedup?.existing_lead_id || null,
+        fb_data: {
+          fbp: body.metaCookies?.fbp || null,
+          fbc: body.metaCookies?.fbc || null,
+          fbclid: mergedUtm.fbclid || null,
+          fb_login_id: body.metaCookies?.fbLoginId || null,
+          tracking_params: trackingParams,
+          consent_version: FEX_CONSENT_VERSION,
+          consent_text: FEX_CONSENT_TEXT,
+          consent_at: receivedAtIso,
+        },
+      });
+    }
+
     // Find or create lead (marked as verified since no OTP required)
     console.log('📋 Upserting lead...');
     const lead = await upsertLead(
@@ -430,21 +520,36 @@ export async function POST(request: NextRequest) {
       sessionId,
       funnelType || 'insurance',
       zipCode,
-      state,
-      stateName,
-      quizAnswers,
+      leadState,
+      leadStateName,
+      isFex ? { ...quizAnswers, tracking_params: trackingParams } : quizAnswers,
       calculatedResults,
       licensingInfo,
-      utmParams,
+      isFex ? mergedUtm : utmParams,
       true, // is_verified = true (no OTP required)
       email, // fallbackEmail
       normalizedPhoneNumber, // fallbackPhone (normalized)
       firstName, // fallbackFirstName
       lastName, // fallbackLastName
       finalTrustedFormCertUrl || null, // TrustedForm certificate URL (stored as trustedform_cert_url)
-      jornayaId || null // Journaya Lead ID (stored in quiz_answers)
+      jornayaId || null, // Journaya Lead ID (stored in quiz_answers)
+      fexLeadFields
     );
     console.log('✅ Lead upserted:', lead.id);
+
+    // Let the dedup scope know which lead this submit produced, so a repeat
+    // within the window points back at it (dup_of_lead_id).
+    if (isFex && fexDedup?.scope_id && fexDedup?.disposition !== 'DUPLICATE') {
+      try {
+        await callreadyQuizDb.rpc('sds_attach_lead', {
+          p_scope_id: fexDedup.scope_id,
+          p_lead_id: lead.id,
+          p_disposition: fexDedup.disposition,
+        });
+      } catch (e) {
+        console.warn('[WO-1878] sds_attach_lead failed (non-fatal):', e);
+      }
+    }
 
     // Prepare GHL webhook payload - use normalized phone number
     const formattedPhone = formatPhoneForGHL(normalizedPhoneNumber);
@@ -459,7 +564,7 @@ export async function POST(request: NextRequest) {
     const streetNumber = addressData.streetNumber || '';
     const address = addressData.street || addressData.fullAddress || '';
     const city = addressData.city || '';
-    const addressState = addressData.stateAbbr || addressData.state || state || '';
+    const addressState = addressData.stateAbbr || addressData.state || leadState || '';
     // For CRO-optimized: use zipCode directly if available (from zip-only field)
     // For reverse mortgage: use zipCode from addressInfo
     const addressZip = addressData.zipCode || quizAnswers?.zipCode || zipCode || '';
@@ -598,7 +703,7 @@ export async function POST(request: NextRequest) {
       address: streetNumber ? `${streetNumber} ${address}`.trim() : (address || addressData.fullAddress || ''), // Full address for reverse mortgage
       city: city || '', // May be empty for ZIP-only
       state: addressState || '', // May be empty for ZIP-only
-      stateName: addressData.state || stateName || lead.state_name || '',
+      stateName: addressData.state || leadStateName || lead.state_name || '',
       zipCode: addressZip,
       country: country, // US or CA for Canada
       // Full address string for reverse mortgage
@@ -687,7 +792,9 @@ export async function POST(request: NextRequest) {
     // Add final expense specific fields if this is a final expense quote
     else if (funnelType === 'final-expense-quote') {
       ghlPayload.coverageAmount = coverageAmount;
-      ghlPayload.ageRange = ageRange;
+      // WO-1878: not `ageRange` — the webhook workflow maps that key into the
+      // Retirement age fields.
+      ghlPayload.fexAgeRange = ageRange;
       ghlPayload.tobaccoUse = tobaccoUse;
       // Beneficiary relationship (new CRO-optimized field)
       if (beneficiaryRelationship) {
@@ -839,7 +946,11 @@ export async function POST(request: NextRequest) {
     //     immediately, instead of waiting for a separate event to accumulate
     //     ~50 conversions/week of stable signal.
 
-    if (!capiAlreadySent && !reverseMortgageLeadGated && !reverseMortgageServerGated) try {
+    if (isTest) {
+      console.log(`[Meta CAPI] ⏭️ Skipping Lead event — test submit (?test=1) lead=${lead.id}`);
+    }
+
+    if (!capiAlreadySent && !reverseMortgageLeadGated && !reverseMortgageServerGated && !isTest) try {
       // ──────────────────────────────────────────────────────────────────────
       // For reverse-mortgage, fire CAPI via a dedicated route (/api/capi/send-lead)
       // so the CAPI logs land in their own Vercel invocation. That makes
@@ -970,6 +1081,102 @@ export async function POST(request: NextRequest) {
     // it to LTV ≤ 0.50 above. Rationale: Meta's existing campaign already
     // optimizes on Lead — we under-report rather than spin up a parallel
     // custom event that would take weeks to accumulate stable volume.
+
+    // ── WO-1878: FEX → GHL location API (contact + tags + opportunity) ──────
+    // Replaces the inbound webhook for the FEX quiz. If the API path cannot
+    // even upsert the contact (or no token is configured), fall through to the
+    // legacy webhook so the lead still reaches the location.
+    if (isFex && fexGhlConfigured()) {
+      const minAge = minAgeFromRange(ageRange);
+      const s2 = String(mergedUtm.s2 || '').toLowerCase();
+      const isMetaPaid = String(mergedUtm.utm_source || '').toLowerCase() === 'fb' || s2 === 'meta';
+      const tags: string[] = [FEX_TAGS.submit];
+      if (isTest) tags.push(FEX_TAGS.test);
+      else if (isMetaPaid) tags.push(FEX_TAGS.metaLead);
+      if (minAge !== null && minAge < 50) tags.push(FEX_TAGS.under50);
+      if (fexDedup?.disposition === 'DUPLICATE') tags.push(FEX_TAGS.duplicate);
+
+      const coverageNum = Number(quizData.coverageAmount);
+      const sync = await syncFexLeadToGhl({
+        firstName: firstName || contact.first_name || '',
+        lastName: lastName || contact.last_name || '',
+        email,
+        phone: formattedPhone,
+        zipCode: addressZip || null,
+        state: leadState,
+        stateName: leadStateName,
+        ageRange: ageRange || null,
+        coverageAmount: Number.isFinite(coverageNum) && coverageNum > 0 ? coverageNum : null,
+        tobaccoUse: tobaccoUse || null,
+        beneficiary: beneficiaryRelationship || null,
+        trustedFormCertUrl: savedTrustedFormCertUrl,
+        jornayaLeadId: savedJornayaLeadId,
+        metaAdId: mergedUtm.id || null,
+        s4: mergedUtm.s4 || null,
+        s5: mergedUtm.s5 || null,
+        leadSourceDetail: [mergedUtm.utm_campaign, mergedUtm.utm_term, mergedUtm.utm_content, mergedUtm.placement]
+          .map((v) => v || '')
+          .join(' / '),
+        receivedAtIso,
+        tcpaConsent: `version=${FEX_CONSENT_VERSION}; consent=${body.consent === true}; at=${receivedAtIso}; text="${FEX_CONSENT_TEXT}"`,
+        tags,
+      });
+
+      console.log('[WO-1878] FEX GHL sync:', sync);
+      const { data: freshFex } = await callreadyQuizDb.from('leads').select('ghl_status').eq('id', lead.id).maybeSingle();
+      await callreadyQuizDb
+        .from('leads')
+        .update({
+          ghl_contact_id: sync.contactId,
+          ghl_opportunity_id: sync.opportunityId,
+          ghl_synced_at: sync.contactId ? new Date().toISOString() : null,
+          ghl_status: {
+            ...(freshFex?.ghl_status || lead.ghl_status || {}),
+            path: 'api',
+            success: sync.ok,
+            tags: sync.tagsApplied,
+            errors: sync.errors,
+            timestamp: new Date().toISOString(),
+          },
+        })
+        .eq('id', lead.id);
+
+      try {
+        await callreadyQuizDb.from('analytics_events').insert({
+          event_name: 'ghl_api_synced',
+          session_id: sessionId,
+          user_id: email,
+          properties: {
+            site_key: 'seniorsimple.org',
+            lead_id: lead.id,
+            funnel_type: funnelType,
+            ghl_contact_id: sync.contactId,
+            ghl_opportunity_id: sync.opportunityId,
+            tags: sync.tagsApplied,
+            errors: sync.errors,
+            success: sync.ok,
+            is_test: isTest,
+          },
+        });
+      } catch {}
+
+      if (sync.contactId) {
+        if (savedTrustedFormCertUrl) {
+          validateAndRetainCertificate(savedTrustedFormCertUrl, email, normalizedPhoneNumber).catch((e) =>
+            console.error('❌ TrustedForm Validation Error (non-blocking):', e)
+          );
+        }
+        return createCorsResponse({
+          success: true,
+          leadId: lead.id,
+          contactId: contact.id,
+          ghlContactId: sync.contactId,
+          ghlOpportunityId: sync.opportunityId,
+          message: sync.ok ? 'Lead submitted and synced to GHL' : 'Lead saved; GHL sync partial',
+        }, 200);
+      }
+      console.warn('[WO-1878] FEX GHL API contact upsert failed — falling back to webhook', sync.errors);
+    }
 
     // Send to GHL webhook with timeout
     const webhookRequestLabel = '🚀 Making GHL webhook request...';

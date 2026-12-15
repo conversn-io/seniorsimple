@@ -684,8 +684,12 @@ export const QuizQuestion = ({ question, onAnswer, currentAnswer, isLoading, fun
       case 'personal-info':
         return (
           <form onSubmit={handlePersonalInfoSubmit} className="space-y-8">
-            {/* TrustedForm hidden input */}
-            <input type="hidden" name="xxTrustedFormCertUrl" id="xxTrustedFormCertUrl" value="" />
+            {/* TrustedForm hidden input — UNCONTROLLED (no value attr) so the
+                TrustedForm script can write the cert URL (WO-1878). */}
+            <input type="hidden" name="xxTrustedFormCertUrl" id="xxTrustedFormCertUrl" />
+            {/* LeadiD/Jornaya token inputs — populated by the global LeadiD script. */}
+            <input type="hidden" name="leadid_token" id="leadid_token" />
+            <input type="hidden" name="universal_leadid" id="universal_leadid" />
             <div>
               <label className="block text-lg font-semibold text-gray-700 mb-3">
                 First Name *
@@ -865,8 +869,12 @@ export const QuizQuestion = ({ question, onAnswer, currentAnswer, isLoading, fun
         
         return (
           <form onSubmit={handlePersonalInfoSubmit} className="space-y-8">
-            {/* TrustedForm hidden input */}
-            <input type="hidden" name="xxTrustedFormCertUrl" id="xxTrustedFormCertUrl" value="" />
+            {/* TrustedForm hidden input — UNCONTROLLED (no value attr) so the
+                TrustedForm script can write the cert URL (WO-1878). */}
+            <input type="hidden" name="xxTrustedFormCertUrl" id="xxTrustedFormCertUrl" />
+            {/* LeadiD/Jornaya token inputs — populated by the global LeadiD script. */}
+            <input type="hidden" name="leadid_token" id="leadid_token" />
+            <input type="hidden" name="universal_leadid" id="universal_leadid" />
             
             {/* Benefits Section - Only show if benefits array is not empty */}
             {benefits && benefits.length > 0 && (
@@ -1087,8 +1095,12 @@ export const QuizQuestion = ({ question, onAnswer, currentAnswer, isLoading, fun
 
         return (
           <form onSubmit={handleAddressSubmit} className="space-y-8">
-            {/* TrustedForm hidden input */}
-            <input type="hidden" name="xxTrustedFormCertUrl" id="xxTrustedFormCertUrl" value="" />
+            {/* TrustedForm hidden input — UNCONTROLLED (no value attr) so the
+                TrustedForm script can write the cert URL (WO-1878). */}
+            <input type="hidden" name="xxTrustedFormCertUrl" id="xxTrustedFormCertUrl" />
+            {/* LeadiD/Jornaya token inputs — populated by the global LeadiD script. */}
+            <input type="hidden" name="leadid_token" id="leadid_token" />
+            <input type="hidden" name="universal_leadid" id="universal_leadid" />
             <div>
               <label className="block text-lg font-semibold text-gray-700 mb-3">
                 Get connected to an advisor in your area *
@@ -1119,8 +1131,12 @@ export const QuizQuestion = ({ question, onAnswer, currentAnswer, isLoading, fun
       case 'location-info':
         return (
           <form onSubmit={handleLocationInfoSubmit} className="space-y-8">
-            {/* TrustedForm hidden input */}
-            <input type="hidden" name="xxTrustedFormCertUrl" id="xxTrustedFormCertUrl" value="" />
+            {/* TrustedForm hidden input — UNCONTROLLED (no value attr) so the
+                TrustedForm script can write the cert URL (WO-1878). */}
+            <input type="hidden" name="xxTrustedFormCertUrl" id="xxTrustedFormCertUrl" />
+            {/* LeadiD/Jornaya token inputs — populated by the global LeadiD script. */}
+            <input type="hidden" name="leadid_token" id="leadid_token" />
+            <input type="hidden" name="universal_leadid" id="universal_leadid" />
             <div>
               <label className="block text-lg font-semibold text-gray-700 mb-3">
                 ZIP Code *
@@ -1189,8 +1205,12 @@ export const QuizQuestion = ({ question, onAnswer, currentAnswer, isLoading, fun
         // Handle phone-consent the same way as personal-info (phone + consent only)
         return (
           <form onSubmit={handlePersonalInfoSubmit} className="space-y-8">
-            {/* TrustedForm hidden input */}
-            <input type="hidden" name="xxTrustedFormCertUrl" id="xxTrustedFormCertUrl" value="" />
+            {/* TrustedForm hidden input — UNCONTROLLED (no value attr) so the
+                TrustedForm script can write the cert URL (WO-1878). */}
+            <input type="hidden" name="xxTrustedFormCertUrl" id="xxTrustedFormCertUrl" />
+            {/* LeadiD/Jornaya token inputs — populated by the global LeadiD script. */}
+            <input type="hidden" name="leadid_token" id="leadid_token" />
+            <input type="hidden" name="universal_leadid" id="universal_leadid" />
             <div>
               <label className="block text-lg font-semibold text-gray-700 mb-3">
                 Phone Number *
@@ -1377,8 +1397,12 @@ export const QuizQuestion = ({ question, onAnswer, currentAnswer, isLoading, fun
       case 'full-name':
         return (
           <form onSubmit={handleFullNameSubmit} className="space-y-6">
-            {/* TrustedForm hidden input */}
-            <input type="hidden" name="xxTrustedFormCertUrl" id="xxTrustedFormCertUrl" value="" />
+            {/* TrustedForm hidden input — UNCONTROLLED (no value attr) so the
+                TrustedForm script can write the cert URL (WO-1878). */}
+            <input type="hidden" name="xxTrustedFormCertUrl" id="xxTrustedFormCertUrl" />
+            {/* LeadiD/Jornaya token inputs — populated by the global LeadiD script. */}
+            <input type="hidden" name="leadid_token" id="leadid_token" />
+            <input type="hidden" name="universal_leadid" id="universal_leadid" />
             <div>
               <label className="block text-lg font-semibold text-gray-700 mb-3">
                 First Name *
@@ -1424,8 +1448,12 @@ export const QuizQuestion = ({ question, onAnswer, currentAnswer, isLoading, fun
       case 'phone-only':
         return (
           <form onSubmit={handlePhoneOnlySubmit} className="space-y-6">
-            {/* TrustedForm hidden input */}
-            <input type="hidden" name="xxTrustedFormCertUrl" id="xxTrustedFormCertUrl" value="" />
+            {/* TrustedForm hidden input — UNCONTROLLED (no value attr) so the
+                TrustedForm script can write the cert URL (WO-1878). */}
+            <input type="hidden" name="xxTrustedFormCertUrl" id="xxTrustedFormCertUrl" />
+            {/* LeadiD/Jornaya token inputs — populated by the global LeadiD script. */}
+            <input type="hidden" name="leadid_token" id="leadid_token" />
+            <input type="hidden" name="universal_leadid" id="universal_leadid" />
             <div>
               <label className="block text-lg font-semibold text-gray-700 mb-3">
                 Phone Number *
@@ -1696,8 +1724,12 @@ export const QuizQuestion = ({ question, onAnswer, currentAnswer, isLoading, fun
 
         return (
           <form onSubmit={handleZipOnlySubmit} className="space-y-8">
-            {/* TrustedForm hidden input */}
-            <input type="hidden" name="xxTrustedFormCertUrl" id="xxTrustedFormCertUrl" value="" />
+            {/* TrustedForm hidden input — UNCONTROLLED (no value attr) so the
+                TrustedForm script can write the cert URL (WO-1878). */}
+            <input type="hidden" name="xxTrustedFormCertUrl" id="xxTrustedFormCertUrl" />
+            {/* LeadiD/Jornaya token inputs — populated by the global LeadiD script. */}
+            <input type="hidden" name="leadid_token" id="leadid_token" />
+            <input type="hidden" name="universal_leadid" id="universal_leadid" />
             <div>
               <label className="block text-lg font-semibold text-gray-700 mb-3">
                 ZIP Code / Postal Code *
@@ -1784,8 +1816,12 @@ export const QuizQuestion = ({ question, onAnswer, currentAnswer, isLoading, fun
 
         return (
           <form onSubmit={handleBeneficiaryContactSubmit} className="space-y-8">
-            {/* TrustedForm hidden input */}
-            <input type="hidden" name="xxTrustedFormCertUrl" id="xxTrustedFormCertUrl" value="" />
+            {/* TrustedForm hidden input — UNCONTROLLED (no value attr) so the
+                TrustedForm script can write the cert URL (WO-1878). */}
+            <input type="hidden" name="xxTrustedFormCertUrl" id="xxTrustedFormCertUrl" />
+            {/* LeadiD/Jornaya token inputs — populated by the global LeadiD script. */}
+            <input type="hidden" name="leadid_token" id="leadid_token" />
+            <input type="hidden" name="universal_leadid" id="universal_leadid" />
             {/* Beneficiary Relationship Section */}
             <div className="space-y-4">
               <div>
