@@ -1226,6 +1226,13 @@ export async function POST(request: NextRequest) {
       ghlPayload.is_test = 'true';
       ghlPayload.isTest = true;
       ghlPayload.lead_type = 'TEST';
+      // The webhook workflow does not map `tags`, but it does map the name,
+      // so the label is visible on the GHL contact without workflow changes.
+      const fn = String(ghlPayload.firstName || '').trim();
+      if (!/^TEST\b/i.test(fn)) ghlPayload.firstName = `TEST ${fn}`.trim();
+      if (typeof ghlPayload.source === 'string' && !ghlPayload.source.includes('TEST')) {
+        ghlPayload.source = `${ghlPayload.source} (TEST)`;
+      }
     }
 
     // Send to GHL webhook with timeout
