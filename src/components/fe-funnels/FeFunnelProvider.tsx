@@ -142,7 +142,13 @@ export default function FeFunnelProvider({ slug, funnelType, locale, defaultMode
   );
 
   const href = useCallback((target: string) => withFeParams(fePath(target, locale), params), [locale, params]);
-  const go = useCallback((target: string) => router.push(href(target)), [router, href]);
+  // Navigation is client-only, so read the session's params at call time: a
+  // page that redirects from its first effect (Calculating) runs before
+  // `params` state is filled and would otherwise drop utm/test/fbclid.
+  const go = useCallback(
+    (target: string) => router.push(withFeParams(fePath(target, locale), captureFeParams())),
+    [router, locale],
+  );
 
   const onCallClick = useCallback(
     (placement: string) => {

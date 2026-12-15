@@ -1218,6 +1218,16 @@ export async function POST(request: NextRequest) {
       console.warn('[WO-1878] FEX GHL API contact upsert failed — falling back to webhook', sync.errors);
     }
 
+    // FEX test leads that reach the legacy webhook (no API token, or the API
+    // upsert failed) must still arrive labelled as tests, so GHL can tag them
+    // fex-test and keep them out of agent routing.
+    if (isFex && isTest) {
+      ghlPayload.tags = FEX_TAGS.test;
+      ghlPayload.is_test = 'true';
+      ghlPayload.isTest = true;
+      ghlPayload.lead_type = 'TEST';
+    }
+
     // Send to GHL webhook with timeout
     const webhookRequestLabel = '🚀 Making GHL webhook request...';
 
