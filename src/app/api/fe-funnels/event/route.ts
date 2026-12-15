@@ -77,6 +77,10 @@ export async function POST(req: NextRequest) {
   for (const [k, v] of Object.entries(body.params ?? {}).slice(0, 40)) {
     if (typeof v === 'string') params[k.slice(0, 60)] = v.slice(0, 300);
   }
+  // Test visits are decided server-side too, so a missing client flag
+  // can't push a test event into CAPI.
+  const testParam = (params.test || '').toLowerCase();
+  const isTest = body.isTest === true || testParam === '1' || testParam === 'true';
   const ua = (req.headers.get('user-agent') || '').slice(0, 500);
   const ip = clientIp(req);
 
@@ -97,16 +101,17 @@ export async function POST(req: NextRequest) {
       utm_term: params.utm_term ?? null,
       utm_content: params.utm_content ?? null,
       properties: {
+        // Client properties first so they can't overwrite the fields below.
+        ...(body.properties && typeof body.properties === 'object' ? body.properties : {}),
         site_key: FE_SITE_KEY,
         funnel_type: funnelType,
         fe_route: str(body.route, 100),
         locale: body.locale === 'es' ? 'es' : 'en',
         mode: body.mode === 'call' ? 'call' : 'lead',
-        is_test: body.isTest === true,
+        is_test: isTest,
         event_id: str(body.eventId, 120),
         placement: params.placement ?? null,
         tracking_params: params,
-        ...(body.properties && typeof body.properties === 'object' ? body.properties : {}),
       },
     });
     ledgerOk = !error;
@@ -117,7 +122,7 @@ export async function POST(req: NextRequest) {
 
   /* ---------------- 2. Server half of the Meta pair ---------------- */
   const metaName = body.meta && META_EVENTS.has(body.meta) ? body.meta : null;
-  if (metaName && body.eventId && body.isTest !== true) {
+  if (metaName && body.eventId && !isTest) {
     try {
       const c = body.contact ?? {};
       const userData = buildUserData({
