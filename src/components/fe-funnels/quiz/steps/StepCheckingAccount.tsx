@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/fe-funnels/ui/card';
 import { Button } from '@/components/fe-funnels/ui/button';
-import { ArrowLeft, CheckCircle2, XCircle, AlertTriangle } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, XCircle, AlertTriangle, Phone } from 'lucide-react';
+import CallLink from '@/components/fe-funnels/CallLink';
 import { useLocale, pick } from '@/components/fe-funnels/useLocale';
 
 const OPTIONS_EN = [
@@ -42,7 +43,17 @@ export default function StepCheckingAccount({ value, onNext, onBack, onDQ }: Pro
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
-          <Button variant="default" className="h-14 text-base rounded-xl" onClick={onBack}>
+          <CallLink
+            placement="quiz_dq_checking"
+            className="flex items-center justify-center h-14 text-base rounded-xl gap-2 w-full bg-fe-cta text-fe-cta-foreground hover:bg-fe-cta/90 font-bold transition-colors"
+          >
+            {(display) => (
+              <>
+                <Phone className="h-4 w-4" /> {pick(locale, 'Call', 'Llamar')} {display}
+              </>
+            )}
+          </CallLink>
+          <Button variant="default" className="h-14 text-base rounded-xl" onClick={() => { setDq(false); }}>
             {pick(locale, 'Go Back', 'Volver')}
           </Button>
         </CardContent>
