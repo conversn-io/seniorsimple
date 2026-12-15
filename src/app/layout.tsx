@@ -95,13 +95,18 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        {/* Microsoft Clarity */}
+        {/* Microsoft Clarity. On /fe/* paid landers (WO-1880) the tag file loads
+            after window load so it stays out of first paint; the clarity() queue
+            is set up immediately either way, so no calls are lost. */}
         <script
           dangerouslySetInnerHTML={{
             __html: `(function(c,l,a,r,i,t,y){
                 c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
-                t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i+"?ref=bwt";
-                y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);
+                var go=function(){t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i+"?ref=bwt";
+                y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);};
+                if(/^\\/fe(\\/|$)/.test(c.location.pathname)){
+                  if(l.readyState==="complete"){setTimeout(go,0)}else{c.addEventListener("load",function(){setTimeout(go,0)})}
+                }else{go()}
             })(window, document, "clarity", "script", "xf8pa63j0o");`,
           }}
         />
@@ -201,15 +206,24 @@ export default function RootLayout({
           strategy="afterInteractive"
           dangerouslySetInnerHTML={{
             __html: `
-              !function (t, f, a, x) {
-                if (!document.getElementById(x)) {
-                  t.async = 1; t.src = a; t.id = x;
-                  f.parentNode.insertBefore(t, f);
-                }
-              }(document.createElement("script"),
-                document.getElementsByTagName("script")[0],
-                "//cdn.taboola.com/libtrc/unip/2006370/tfa.js",
-                "tb_tfa_script");
+              (function () {
+                var go = function () {
+                  !function (t, f, a, x) {
+                    if (!document.getElementById(x)) {
+                      t.async = 1; t.src = a; t.id = x;
+                      f.parentNode.insertBefore(t, f);
+                    }
+                  }(document.createElement("script"),
+                    document.getElementsByTagName("script")[0],
+                    "//cdn.taboola.com/libtrc/unip/2006370/tfa.js",
+                    "tb_tfa_script");
+                };
+                // WO-1880: /fe/* paid landers load tfa.js after window load; _tfa queues meanwhile.
+                if (/^\\/fe(\\/|$)/.test(window.location.pathname)) {
+                  if (document.readyState === "complete") { setTimeout(go, 0); }
+                  else { window.addEventListener("load", function () { setTimeout(go, 0); }); }
+                } else { go(); }
+              })();
               window._tfa = window._tfa || [];
               window._tfa.push({notify: 'event', name: 'page_view', id: 2006370});
             `

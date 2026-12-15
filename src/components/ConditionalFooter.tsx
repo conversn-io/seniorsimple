@@ -6,6 +6,7 @@ import FunnelFooter from './FunnelFooter';
 import MinimalFunnelFooter from './MinimalFunnelFooter';
 import { useFooter } from '../contexts/FooterContext';
 import { isGatewayPath } from '@/lib/fe-gateway/config';
+import { isFeFunnelPath } from '@/lib/fe-funnels/config';
 
 const ConditionalFooter = () => {
   const { footerType, footerVariant } = useFooter();
@@ -27,6 +28,11 @@ const ConditionalFooter = () => {
   // /fe-qualify) render their own shared ComplianceFooter — the site footer
   // would duplicate the disclosures and dilute the single primary action.
   if (isGatewayPath(pathname)) {
+    return null;
+  }
+  // WO-1880: the /fe/* funnels (ported from Final Expense Today) render their
+  // own header and compliance footer.
+  if (isFeFunnelPath(pathname)) {
     return null;
   }
   if (footerType === 'none') return null;

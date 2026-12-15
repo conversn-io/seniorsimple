@@ -12,3 +12,90 @@
   
   --font-family-sans: Inter, system-ui, sans-serif;
 }
+
+/* ------------------------------------------------------------------ *
+ * WO-1880 — /fe/* funnel theme (ported from Final Expense Today).
+ *
+ * Every token is namespaced `fe-*` so nothing here can restyle an existing
+ * SeniorSimple page (the site has no global `bg-primary`/`text-cta` tokens,
+ * and adding them would silently recolour old markup). Values are CSS vars
+ * set on `.fe-funnel` (src/app/fe/layout.tsx) in SeniorSimple brand colours.
+ * ------------------------------------------------------------------ */
+@theme inline {
+  --color-fe-background: var(--fe-background);
+  --color-fe-foreground: var(--fe-foreground);
+  --color-fe-card: var(--fe-card);
+  --color-fe-card-foreground: var(--fe-card-foreground);
+  --color-fe-popover: var(--fe-card);
+  --color-fe-popover-foreground: var(--fe-card-foreground);
+  --color-fe-primary: var(--fe-primary);
+  --color-fe-primary-foreground: var(--fe-primary-foreground);
+  --color-fe-secondary: var(--fe-secondary);
+  --color-fe-secondary-foreground: var(--fe-secondary-foreground);
+  --color-fe-muted: var(--fe-muted);
+  --color-fe-muted-foreground: var(--fe-muted-foreground);
+  --color-fe-accent: var(--fe-accent);
+  --color-fe-accent-foreground: var(--fe-accent-foreground);
+  --color-fe-cta: var(--fe-cta);
+  --color-fe-cta-foreground: var(--fe-cta-foreground);
+  --color-fe-icon-positive: var(--fe-icon-positive);
+  --color-fe-icon-attention: var(--fe-icon-attention);
+  --color-fe-destructive: var(--fe-destructive);
+  --color-fe-destructive-foreground: var(--fe-destructive-foreground);
+  --color-fe-border: var(--fe-border);
+  --color-fe-input: var(--fe-border);
+  --color-fe-ring: var(--fe-ring);
+  --color-fe-alert-bar: var(--fe-alert-bar);
+  --color-fe-alert-bar-foreground: var(--fe-alert-bar-foreground);
+
+  --animate-fe-slide-in-right: fe-slide-in-right 150ms ease-out;
+  --animate-fe-slide-in-left: fe-slide-in-left 150ms ease-out;
+  --animate-fe-fade-in: fe-fade-in 300ms ease-out;
+  --animate-fe-bounce-in: fe-bounce-in 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+  --animate-fe-marquee: fe-marquee 40s linear infinite;
+  --animate-fe-confetti-fall: fe-confetti-fall linear forwards;
+}
+
+@keyframes fe-slide-in-right { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes fe-slide-in-left { from { opacity: 0; transform: translateX(-16px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes fe-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes fe-bounce-in {
+  0% { transform: translateY(100%) scale(0.8); opacity: 0; }
+  50% { transform: translateY(-8%) scale(1.03); opacity: 1; }
+  70% { transform: translateY(3%) scale(0.98); }
+  100% { transform: translateY(0) scale(1); }
+}
+@keyframes fe-marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+@keyframes fe-confetti-fall { 0% { opacity: 1; transform: translateY(0) rotate(0deg); } 100% { opacity: 0; transform: translateY(100vh) rotate(720deg); } }
+
+.fe-funnel {
+  --fe-background: #FAFAF7;
+  --fe-foreground: #1B2A32;
+  --fe-card: #ffffff;
+  --fe-card-foreground: #1B2A32;
+  --fe-primary: #36596A;
+  --fe-primary-foreground: #ffffff;
+  --fe-secondary: #26414E;
+  --fe-secondary-foreground: #ffffff;
+  --fe-muted: #F1F1EC;
+  --fe-muted-foreground: #55666E;
+  --fe-accent: #E4CDA1;
+  --fe-accent-foreground: #1B2A32;
+  --fe-cta: #1F7A4D;
+  --fe-cta-foreground: #ffffff;
+  --fe-icon-positive: #1F7A4D;
+  --fe-icon-attention: #B4532A;
+  --fe-destructive: #B42318;
+  --fe-destructive-foreground: #ffffff;
+  --fe-border: #DEDED4;
+  --fe-ring: #36596A;
+  --fe-alert-bar: #26414E;
+  --fe-alert-bar-foreground: #ffffff;
+  background: var(--fe-background);
+  color: var(--fe-foreground);
+  font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+.fe-funnel *, .fe-funnel ::before, .fe-funnel ::after { border-color: var(--fe-border); }
+@media (prefers-reduced-motion: reduce) {
+  .fe-funnel *, .fe-funnel ::before, .fe-funnel ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+}
