@@ -70,8 +70,8 @@ function buildStep(step: StepKey, t: T, isLead: boolean): ChatMsg[] {
         text(t('Hi there! 👋', '¡Hola! 👋'), true),
         text(
           t(
-            "I'm Sarah, your SeniorSimple guide. I help people look into burial coverage options for their families.",
-            'Soy Sarah, su guía de SeniorSimple. Ayudo a las personas a conocer opciones de cobertura funeraria para sus familias.',
+            "I'm Sarah, your SeniorSimple assistant. I help people look into burial coverage options for their families.",
+            'Soy Sarah, su asistente de SeniorSimple. Ayudo a las personas a conocer opciones de cobertura funeraria para sus familias.',
           ),
         ),
         text(t('Are you between 50 and 75 years old?', '¿Tiene entre 50 y 75 años?')),
@@ -366,7 +366,7 @@ export default function BurialChat() {
                 Sarah
                 <br />
                 <span className="text-xs text-fe-muted-foreground font-normal">
-                  {t('Your SeniorSimple guide', 'Su guía de SeniorSimple')}
+                  {t('Your SeniorSimple assistant', 'Su asistente de SeniorSimple')}
                 </span>
               </div>
             </div>

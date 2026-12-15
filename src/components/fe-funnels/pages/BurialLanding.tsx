@@ -75,7 +75,7 @@ export default function BurialLanding() {
         <span> para quienes califiquen.</span>
       </>,
     ),
-    chatCta: t('Chat With Sarah, Your SeniorSimple Guide', 'Chatee con Sarah, Su Guía de SeniorSimple'),
+    chatCta: t('Chat With Sarah, Your SeniorSimple Assistant', 'Chatee con Sarah, Su Asistente de SeniorSimple'),
     chatSub: t(
       'A few quick questions to see your options',
       'Unas preguntas rápidas para ver sus opciones',
