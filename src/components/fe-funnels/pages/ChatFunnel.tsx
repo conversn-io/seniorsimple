@@ -65,7 +65,7 @@ function buildStep(step: StepKey, t: T, isLead: boolean): ChatMsg[] {
   switch (step) {
     case 'coverage':
       return [
-        text(t("Hi! I'm Sarah, your SeniorSimple guide. 👋", '¡Hola! Soy Sarah, su guía de SeniorSimple. 👋'), true),
+        text(t("Hi! I'm Sarah, your SeniorSimple assistant. 👋", '¡Hola! Soy Sarah, su asistente de SeniorSimple. 👋'), true),
         text(
           t(
             "I'll ask a few quick questions so a licensed agent can help you review your options.",
@@ -370,7 +370,7 @@ export default function ChatFunnel() {
                 Sarah
                 <br />
                 <span className="text-xs text-fe-muted-foreground font-normal">
-                  {t('Your SeniorSimple guide', 'Su guía de SeniorSimple')}
+                  {t('Your SeniorSimple assistant', 'Su asistente de SeniorSimple')}
                 </span>
               </div>
             </div>

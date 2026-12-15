@@ -108,7 +108,7 @@ export default function ThankYou() {
             <div className="grid grid-cols-[88px_1fr] gap-3 items-center rounded-xl bg-fe-muted p-4">
               <img
                 src="/fe/agent-sarah.jpg"
-                alt={t('Sarah, a licensed insurance agent', 'Sarah, agente de seguros licenciada')}
+                alt={t('Sarah, your SeniorSimple assistant', 'Sarah, su asistente de SeniorSimple')}
                 width={88}
                 height={88}
                 className="w-[88px] h-[88px] rounded-xl object-cover border-2 border-fe-border"
@@ -117,14 +117,14 @@ export default function ThankYou() {
                 <p className="italic text-[15px] leading-[1.45] text-fe-secondary">
                   “
                   {t(
-                    `Hi ${firstName || 'there'}, I can walk you through your options in just a few minutes.`,
-                    `Hola${firstName ? ` ${firstName}` : ''}, le explico sus opciones en pocos minutos.`,
+                    `Hi ${firstName || 'there'}, a licensed agent will walk you through your options in just a few minutes.`,
+                    `Hola${firstName ? ` ${firstName}` : ''}, un agente licenciado le explicará sus opciones en pocos minutos.`,
                   )}
                   ”
                 </p>
                 <p className="mt-1 text-sm font-bold text-fe-secondary">
                   Sarah M.{' '}
-                  <span className="font-medium text-fe-muted-foreground">· {t('Licensed Agent', 'Agente Licenciada')}</span>
+                  <span className="font-medium text-fe-muted-foreground">· {t('SeniorSimple Assistant', 'Asistente de SeniorSimple')}</span>
                 </p>
               </div>
             </div>
