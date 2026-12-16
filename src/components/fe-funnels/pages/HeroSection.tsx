@@ -4,11 +4,18 @@
  * WO-1880 — hero for /fe/lead (LeadLanding). Ported from FET
  * src/components/HeroSection.tsx. The ZIP is handed to the quiz through
  * sessionStorage('landing_zip'), which QuizShell reads.
+ *
+ * WO-1890: this is the ONLY ZIP input on the /fe/lead path. It is validated on
+ * blur (/api/validate-zipcode) and its state rides along, so neither the quiz
+ * nor the contact screen asks again. A visitor who taps without a ZIP is asked
+ * for it once, on the contact screen.
  */
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Image from 'next/image';
-import { CheckCircle2 } from 'lucide-react';
+import { CheckCircle2, Loader2 } from 'lucide-react';
+import { checkZip, onlyDigits, type FieldCheck } from '@/lib/fe-funnels/validate';
+import { FE_LANDING_ZIP_KEY, FE_LANDING_ZIP_STATE_KEY } from '@/components/fe-funnels/LeadCapture';
 import { useFe } from '@/components/fe-funnels/FeFunnelProvider';
 import { Button } from '@/components/fe-funnels/ui/button';
 import { Input } from '@/components/fe-funnels/ui/input';
@@ -22,19 +29,62 @@ const TRUST_BADGES = [
 export default function HeroSection() {
   const { t, go, track } = useFe();
   const [zip, setZip] = useState('');
+  const [check, setCheck] = useState<FieldCheck | null>(null);
+  const [checking, setChecking] = useState(false);
+  const checked = useRef<{ zip: string; p: Promise<FieldCheck> } | null>(null);
 
-  const handleGetQuotes = () => {
-    const clean = zip.replace(/\D/g, '');
-    if (clean.length === 5) {
-      try {
-        window.sessionStorage.setItem('landing_zip', clean);
-      } catch {
-        /* storage unavailable — quiz will ask for ZIP */
+  const validate = (raw: string): Promise<FieldCheck> => {
+    const clean = onlyDigits(raw);
+    if (checked.current?.zip === clean) return checked.current.p;
+    setChecking(true);
+    const p = checkZip(clean).then((res) => {
+      if (checked.current?.zip === clean) {
+        setCheck(res);
+        setChecking(false);
+        track(res.ok ? 'contact_field_valid' : 'contact_field_error', {
+          step_key: 'zip',
+          field: 'zip',
+          placement: 'hero',
+          reason: res.reason ?? (res.ok ? 'ok' : 'invalid'),
+        });
       }
+      return res;
+    });
+    checked.current = { zip: clean, p };
+    return p;
+  };
+
+  const handleGetQuotes = async () => {
+    const clean = onlyDigits(zip);
+    let res: FieldCheck | null = null;
+    if (clean) {
+      res = await validate(clean);
+      if (!res.ok) return; // the message under the field says why
     }
-    track('cta_click', { cta_type: 'zip_form', placement: 'hero', zip_provided: clean.length === 5 });
+    try {
+      if (res?.ok) {
+        window.sessionStorage.setItem(FE_LANDING_ZIP_KEY, clean);
+        window.sessionStorage.setItem(
+          FE_LANDING_ZIP_STATE_KEY,
+          JSON.stringify({ state: res.state ?? null, stateName: res.stateName ?? null }),
+        );
+      } else {
+        window.sessionStorage.removeItem(FE_LANDING_ZIP_KEY);
+        window.sessionStorage.removeItem(FE_LANDING_ZIP_STATE_KEY);
+      }
+    } catch {
+      /* storage unavailable — the contact screen will ask for ZIP */
+    }
+    track('cta_click', { cta_type: 'zip_form', placement: 'hero', zip_provided: !!res?.ok });
     go('quote');
   };
+
+  const zipError =
+    check && !check.ok
+      ? check.reason === 'not_found'
+        ? t("We couldn't find that ZIP code.", 'No encontramos ese código postal.')
+        : t('Please enter a 5-digit ZIP code.', 'Ingrese un código postal de 5 dígitos.')
+      : null;
 
   return (
     <>
@@ -85,24 +135,43 @@ export default function HeroSection() {
               className="flex flex-col sm:flex-row gap-3"
               onSubmit={(e) => {
                 e.preventDefault();
-                handleGetQuotes();
+                void handleGetQuotes();
               }}
             >
               <div className="relative w-full sm:w-[60%]">
                 <Input
                   id="hero-zip"
+                  name="zip"
+                  type="text"
                   inputMode="numeric"
                   autoComplete="postal-code"
-                  maxLength={5}
+                  maxLength={10}
                   value={zip}
-                  onChange={(e) => setZip(e.target.value.replace(/\D/g, ''))}
+                  onChange={(e) => {
+                    setZip(e.target.value);
+                    setCheck(null);
+                  }}
+                  onBlur={() => {
+                    if (onlyDigits(zip)) void validate(zip);
+                  }}
+                  aria-invalid={!!zipError}
+                  aria-describedby="hero-zip-msg"
                   placeholder={t('ZIP Code', 'Código Postal')}
                   aria-label={t('ZIP Code', 'Código Postal')}
                   className="h-14 text-base rounded-xl pl-4 pr-10 tracking-wider border-2 border-fe-border focus:border-fe-secondary"
                 />
-                {zip.length === 5 && (
-                  <CheckCircle2 className="absolute right-3 top-1/2 -translate-y-1/2 h-5 w-5 text-fe-icon-positive" />
-                )}
+                {checking ? (
+                  <Loader2 className="absolute right-3 top-7 -translate-y-1/2 h-5 w-5 animate-spin text-fe-muted-foreground" />
+                ) : check?.ok ? (
+                  <CheckCircle2 className="absolute right-3 top-7 -translate-y-1/2 h-5 w-5 text-fe-icon-positive" />
+                ) : null}
+                <p id="hero-zip-msg" className="mt-1 min-h-[1rem] text-xs" aria-live="polite">
+                  {zipError ? (
+                    <span className="text-fe-destructive">{zipError}</span>
+                  ) : check?.ok && check.stateName ? (
+                    <span className="text-fe-icon-positive">{check.stateName} ✓</span>
+                  ) : null}
+                </p>
               </div>
               <Button type="submit" variant="cta" className="h-14 text-lg font-bold rounded-xl px-8 w-full sm:w-[40%]">
                 {t('Check My Options', 'Ver Mis Opciones')}

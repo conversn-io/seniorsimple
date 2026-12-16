@@ -31,6 +31,35 @@ export const FE_DEFAULT_MODE: FeMode =
   process.env.NEXT_PUBLIC_FE_FUNNEL_MODE === 'call' ? 'call' : 'lead';
 
 /* ------------------------------------------------------------------ *
+ * WO-1890 feature flags. Each has a per-visit QA override in the URL.
+ * ------------------------------------------------------------------ */
+
+/**
+ * The checking-account question (and its no_checking_account DQ). Off at
+ * launch. Turning NEXT_PUBLIC_FE_ASK_CHECKING=true back on is the only change
+ * needed to restore it; ?checking=1 / ?checking=0 override per visit.
+ */
+export const FE_ASK_CHECKING_DEFAULT = process.env.NEXT_PUBLIC_FE_ASK_CHECKING === 'true';
+
+/** On-page OTP (RateRoots HELOC method). Off at launch; ?otp=1 / ?otp=0 override. */
+export const FE_OTP_DEFAULT = process.env.NEXT_PUBLIC_FE_OTP === 'true';
+
+function flagFromParam(raw: string | undefined, fallback: boolean): boolean {
+  const v = (raw || '').toLowerCase();
+  if (v === '1' || v === 'true') return true;
+  if (v === '0' || v === 'false') return false;
+  return fallback;
+}
+
+export function askChecking(params: Record<string, string>): boolean {
+  return flagFromParam(params.checking, FE_ASK_CHECKING_DEFAULT);
+}
+
+export function otpEnabled(params: Record<string, string>): boolean {
+  return flagFromParam(params.otp, FE_OTP_DEFAULT);
+}
+
+/* ------------------------------------------------------------------ *
  * Site + pixel
  * ------------------------------------------------------------------ */
 

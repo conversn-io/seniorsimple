@@ -6,7 +6,8 @@ import * as crypto from 'crypto';
 import { sendLeadEvent, getMetaPixelIdForFunnel } from '@/lib/meta-capi-service';
 import { validateAndRetainCertificate } from '@/lib/trustedform-api';
 import { stateFromZip } from '@/lib/zip-to-state';
-import { syncFexLeadToGhl, fexGhlConfigured, FEX_TAGS } from '@/lib/ghl/seniorsimple-fex';
+import { syncFexLeadToGhl, fexGhlConfigured, FEX_TAGS, type FexGhlInput } from '@/lib/ghl/seniorsimple-fex';
+import { canonicalizeAnswers, coverageMidpoint, ghlTobacco, beneficiaryFor, isFeVariant, isUnder50 } from '@/lib/fe-funnels/schema';
 
 // WO-1878: version tag for the TCPA disclosure shown on the FEX quiz submit
 // button (QuizQuestion 'personal-info-with-benefits'). Bump when the copy changes.
@@ -26,6 +27,10 @@ interface FeFunnelMeta {
   locale: 'en' | 'es';
   consentVersion: string;
   consentText: string;
+  /** WO-1890 */
+  funnelVariant: string | null;
+  assignment: string | null;
+  otpStatus: 'none' | 'pending';
 }
 
 function readFeFunnel(raw: unknown): FeFunnelMeta | null {
@@ -42,6 +47,9 @@ function readFeFunnel(raw: unknown): FeFunnelMeta | null {
     locale: r.locale === 'es' ? 'es' : 'en',
     consentVersion: s(r.consentVersion, 40) || 'ss-fe-funnels-v1',
     consentText,
+    funnelVariant: isFeVariant(r.funnelVariant) ? r.funnelVariant : null,
+    assignment: ['random', 'cookie', 'override', 'direct'].includes(String(r.assignment)) ? String(r.assignment) : null,
+    otpStatus: r.otpStatus === 'pending' ? 'pending' : 'none',
   };
 }
 
@@ -483,6 +491,33 @@ export async function POST(request: NextRequest) {
     //    attribution, dedup) ───────────────────────────────────────────────
     const isFex = funnelType === 'final-expense-quote';
     const feFunnel = isFex ? readFeFunnel(body.feFunnel) : null;
+    // WO-1890: an OTP-variant lead is written now (so abandons count) but gets
+    // no opportunity and no Meta Lead until /api/fe-funnels/otp verifies it.
+    const fePending = feFunnel?.otpStatus === 'pending';
+    // WO-1890: /fe leads are re-mapped to the canonical schema here, so an old
+    // client can't write the old keys. The WO-1878 fields are derived from it.
+    let leadQuizAnswers: any = quizAnswers;
+    if (feFunnel) {
+      const c = canonicalizeAnswers(quizAnswers || {});
+      const coverageNum = coverageMidpoint(c.coverage_amount_range ?? null) ?? (Number(quizAnswers?.coverageAmount) || null);
+      leadQuizAnswers = {
+        ...(quizAnswers || {}),
+        ...c,
+        funnel_variant: feFunnel.funnelVariant,
+        assignment: feFunnel.assignment,
+        otp_status: feFunnel.otpStatus,
+        ageRange: c.age_range ?? null,
+        coverageAmount: coverageNum,
+        coverageAmountRange: c.coverage_amount_range ?? null,
+        tobaccoUse: ghlTobacco(c.tobacco_use),
+        beneficiaryRelationship: beneficiaryFor(c.coverage_purpose),
+        coveragePurpose: c.coverage_purpose ?? null,
+      };
+      // Legacy keys the canonical schema replaces.
+      for (const k of ['dateOfBirth', 'smoker', 'smoking', 'healthTier', 'insuranceStage', 'checkingAccount', 'coverage', 'amount', 'age', 'medical', 'insurance']) {
+        delete leadQuizAnswers[k];
+      }
+    }
     const consentVersion = feFunnel?.consentVersion ?? FEX_CONSENT_VERSION;
     const consentText = feFunnel?.consentText ?? FEX_CONSENT_TEXT;
     const trackingParams: Record<string, string> =
@@ -542,7 +577,16 @@ export async function POST(request: NextRequest) {
           tracking_params: trackingParams,
           consent_version: consentVersion,
           consent_text: consentText,
-          fe_funnel: feFunnel ? { route: feFunnel.route, funnel_type: feFunnel.funnelType, locale: feFunnel.locale } : null,
+          fe_funnel: feFunnel
+            ? {
+                route: feFunnel.route,
+                funnel_type: feFunnel.funnelType,
+                locale: feFunnel.locale,
+                funnel_variant: feFunnel.funnelVariant,
+                assignment: feFunnel.assignment,
+                otp_status: feFunnel.otpStatus,
+              }
+            : null,
           consent_at: receivedAtIso,
         },
       });
@@ -557,11 +601,11 @@ export async function POST(request: NextRequest) {
       zipCode,
       leadState,
       leadStateName,
-      isFex ? { ...quizAnswers, tracking_params: trackingParams } : quizAnswers,
+      isFex ? { ...leadQuizAnswers, tracking_params: trackingParams } : quizAnswers,
       calculatedResults,
       licensingInfo,
       isFex ? mergedUtm : utmParams,
-      true, // is_verified = true (no OTP required)
+      !fePending, // is_verified = true (no OTP required); false while WO-1890 OTP is pending
       email, // fallbackEmail
       normalizedPhoneNumber, // fallbackPhone (normalized)
       firstName, // fallbackFirstName
@@ -985,7 +1029,11 @@ export async function POST(request: NextRequest) {
       console.log(`[Meta CAPI] ⏭️ Skipping Lead event — test submit (?test=1) lead=${lead.id}`);
     }
 
-    if (!capiAlreadySent && !reverseMortgageLeadGated && !reverseMortgageServerGated && !isTest) try {
+    if (fePending) {
+      console.log(`[Meta CAPI] ⏭️ Skipping Lead event — WO-1890 OTP pending; fires on verify lead=${lead.id}`);
+    }
+
+    if (!capiAlreadySent && !reverseMortgageLeadGated && !reverseMortgageServerGated && !isTest && !fePending) try {
       // ──────────────────────────────────────────────────────────────────────
       // For reverse-mortgage, fire CAPI via a dedicated route (/api/capi/send-lead)
       // so the CAPI logs land in their own Vercel invocation. That makes
@@ -1130,11 +1178,11 @@ export async function POST(request: NextRequest) {
       const tags: string[] = [FEX_TAGS.submit];
       if (isTest) tags.push(FEX_TAGS.test);
       else if (isMetaPaid) tags.push(FEX_TAGS.metaLead);
-      if (minAge !== null && minAge < 50) tags.push(FEX_TAGS.under50);
+      if ((minAge !== null && minAge < 50) || isUnder50(ageRange)) tags.push(FEX_TAGS.under50);
       if (fexDedup?.disposition === 'DUPLICATE') tags.push(FEX_TAGS.duplicate);
 
       const coverageNum = Number(quizData.coverageAmount);
-      const sync = await syncFexLeadToGhl({
+      const syncInput: FexGhlInput = {
         firstName: firstName || contact.first_name || '',
         lastName: lastName || contact.last_name || '',
         email,
@@ -1160,7 +1208,17 @@ export async function POST(request: NextRequest) {
         receivedAtIso,
         tcpaConsent: `version=${consentVersion}; consent=${body.consent === true}; at=${receivedAtIso}; text="${consentText}"`,
         tags,
-      });
+        healthTier: feFunnel ? quizData.health_tier || null : null,
+        funnelVariant: feFunnel?.funnelVariant ?? null,
+        otpStatus: feFunnel ? feFunnel.otpStatus : null,
+      };
+      // WO-1890 OTP pending: contact + fex-otp-unverified only. No submit tag,
+      // no opportunity, so nothing routes to an agent until verify.
+      const sync = await syncFexLeadToGhl(
+        fePending
+          ? { ...syncInput, tags: [FEX_TAGS.otpUnverified, ...(isTest ? [FEX_TAGS.test] : [])], createOpportunity: false }
+          : syncInput,
+      );
 
       console.log('[WO-1878] FEX GHL sync:', sync);
       const { data: freshFex } = await callreadyQuizDb.from('leads').select('ghl_status').eq('id', lead.id).maybeSingle();
@@ -1177,6 +1235,31 @@ export async function POST(request: NextRequest) {
             tags: sync.tagsApplied,
             errors: sync.errors,
             timestamp: new Date().toISOString(),
+            // WO-1890: everything /api/fe-funnels/otp needs to finish the
+            // WO-1878 path (tags → opportunity) and send Meta Lead on verify.
+            ...(fePending
+              ? {
+                  fe_otp_pending: {
+                    sync: { ...syncInput, otpStatus: 'verified' },
+                    capi: {
+                      email,
+                      phone: phoneNumber,
+                      firstName,
+                      lastName,
+                      fbp: body.metaCookies?.fbp || null,
+                      fbc: body.metaCookies?.fbc || null,
+                      ipAddress,
+                      userAgent,
+                      city: city || '',
+                      state: leadState || '',
+                      zipCode: zipCode || addressZip || '',
+                      value: coverageAmount || 0,
+                      funnelType,
+                    },
+                    is_test: isTest,
+                  },
+                }
+              : {}),
           },
         })
         .eq('id', lead.id);
@@ -1216,6 +1299,18 @@ export async function POST(request: NextRequest) {
         }, 200);
       }
       console.warn('[WO-1878] FEX GHL API contact upsert failed — falling back to webhook', sync.errors);
+    }
+
+    // WO-1890: an OTP-pending lead never takes the legacy webhook — that path
+    // routes to agents. It waits for verify (or stays pending as an abandon).
+    if (fePending) {
+      return createCorsResponse({
+        success: true,
+        leadId: lead.id,
+        contactId: contact.id,
+        otpStatus: 'pending',
+        message: 'Lead saved; waiting for OTP verification',
+      }, 200);
     }
 
     // FEX test leads that reach the legacy webhook (no API token, or the API

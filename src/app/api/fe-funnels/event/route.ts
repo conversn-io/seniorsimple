@@ -20,6 +20,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { callreadyQuizDb } from '@/lib/callready-quiz-db';
 import { sendMetaCAPIEvent, createCustomEvent, buildUserData } from '@/lib/meta-capi-service';
 import { FE_META_PIXEL_ID, FE_SITE_KEY, FE_ROUTES } from '@/lib/fe-funnels/config';
+import { CANONICAL_KEYS, canonicalStepKey, canonicalValue, isFeVariant, type CanonicalKey } from '@/lib/fe-funnels/schema';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -42,6 +43,10 @@ interface Body {
   params?: Record<string, string>;
   properties?: Record<string, unknown>;
   meta?: string | null;
+  /** WO-1890 */
+  funnelVariant?: string | null;
+  assignment?: string | null;
+  otpEnabled?: boolean;
   contact?: { email?: string; phone?: string; firstName?: string; lastName?: string; zipCode?: string } | null;
   fbp?: string | null;
   fbc?: string | null;
@@ -49,6 +54,37 @@ interface Body {
 
 const str = (v: unknown, max = 500): string | null =>
   typeof v === 'string' && v ? v.slice(0, max) : null;
+
+/** Never in the ledger: names, phone, email, full DOB, OTP codes. */
+const PII_KEY = /(^|_)(e-?mail|phone|first_?name|last_?name|full_?name|date_?of_?birth|dob|otp_?code)$/i;
+
+/**
+ * WO-1890 — every event row in the same shape. Answers are mapped to the
+ * canonical schema here too, so an old client can't write old keys/values.
+ */
+function normalizeProperties(event: string, raw: unknown): Record<string, unknown> {
+  const p: Record<string, unknown> = {};
+  if (raw && typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, 40)) {
+      if (PII_KEY.test(k)) continue;
+      p[k.slice(0, 60)] = v;
+    }
+  }
+  // WO-1880 used step_name; WO-1890 uses step_key.
+  const stepKey = canonicalStepKey(p.step_key ?? p.step_name ?? p.step);
+  if (stepKey) p.step_key = stepKey;
+  delete p.step_name;
+  delete p.step;
+  if (event === 'question_answer' && stepKey) {
+    if ((CANONICAL_KEYS as string[]).includes(stepKey)) {
+      p.answer = canonicalValue(stepKey as CanonicalKey, p.answer);
+    } else if (stepKey === 'name') {
+      p.answer = '[provided]';
+    }
+    if (typeof p.answer_label === 'string') p.answer_label = p.answer_label.replace(/<[^>]+>/g, '').slice(0, 120);
+  }
+  return p;
+}
 
 function clientIp(req: NextRequest): string | null {
   const fwd = req.headers.get('x-forwarded-for');
@@ -102,8 +138,11 @@ export async function POST(req: NextRequest) {
       utm_content: params.utm_content ?? null,
       properties: {
         // Client properties first so they can't overwrite the fields below.
-        ...(body.properties && typeof body.properties === 'object' ? body.properties : {}),
+        ...normalizeProperties(event, body.properties),
         site_key: FE_SITE_KEY,
+        funnel_variant: isFeVariant(body.funnelVariant) ? body.funnelVariant : null,
+        assignment: str(body.assignment, 20),
+        otp_enabled: body.otpEnabled === true,
         funnel_type: funnelType,
         fe_route: str(body.route, 100),
         locale: body.locale === 'es' ? 'es' : 'en',

@@ -5,6 +5,12 @@
  *
  * Lead mode: the final step renders <LeadCapture> inline with the chat answers.
  * Call mode: the final step is a tap-to-call button (CallLink).
+ *
+ * WO-1890: the questions use the quiz's canonical schema (step keys = the
+ * canonical answer keys): 3-option health (serious → the quiz's health DQ),
+ * the quiz's coverage buckets, and age bands in place of "older than 55?"
+ * (Under 50 → the existing soft exit). Each screen logs `step_view`, each
+ * answer one `question_answer`.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -14,6 +20,7 @@ import BrandMark from '@/components/fe-funnels/BrandMark';
 import CallLink from '@/components/fe-funnels/CallLink';
 import FeFooter from '@/components/fe-funnels/FeFooter';
 import LeadCapture from '@/components/fe-funnels/LeadCapture';
+import { canonicalizeAnswers, canonicalValue, type CanonicalKey } from '@/lib/fe-funnels/schema';
 
 const AGENT_IMG = '/fe/agent-sarah.jpg';
 
@@ -39,7 +46,9 @@ interface ChatEntry {
   messages: ChatMsg[];
 }
 
-type StepKey = 'coverage' | 'smoking' | 'medical' | 'insurance' | 'amount' | 'age' | 'qualified';
+type QuestionStep = 'coverage_purpose' | 'tobacco_use' | 'health_tier' | 'insurance_stage' | 'coverage_amount_range' | 'age_range';
+type StepKey = QuestionStep | 'qualified' | 'health_dq';
+const QUESTION_STEPS: QuestionStep[] = ['coverage_purpose', 'tobacco_use', 'health_tier', 'insurance_stage', 'coverage_amount_range', 'age_range'];
 type T = <V>(en: V, es: V) => V;
 
 /* ── Typing dots ── */
@@ -63,7 +72,7 @@ const options = (opts: ChatOption[]): ChatMsg => ({ type: 'options', options: op
 /* ── Message script ── */
 function buildStep(step: StepKey, t: T, isLead: boolean): ChatMsg[] {
   switch (step) {
-    case 'coverage':
+    case 'coverage_purpose':
       return [
         text(t("Hi! I'm Sarah, your SeniorSimple assistant. 👋", '¡Hola! Soy Sarah, su asistente de SeniorSimple. 👋'), true),
         text(
@@ -79,7 +88,7 @@ function buildStep(step: StepKey, t: T, isLead: boolean): ChatMsg[] {
           { value: 'end_of_life', label: t('End of life', 'Gastos al final de la vida') },
         ]),
       ];
-    case 'smoking':
+    case 'tobacco_use':
       return [
         text(t('Understood. And do you smoke?', 'Entendido. ¿Usted fuma?'), true),
         options([
@@ -87,15 +96,33 @@ function buildStep(step: StepKey, t: T, isLead: boolean): ChatMsg[] {
           { value: 'no', label: 'No' },
         ]),
       ];
-    case 'medical':
+    case 'health_tier':
       return [
-        text(t('Got it. Do you have any pre-existing medical conditions?', 'Entendido. ¿Tiene alguna condición médica preexistente?'), true),
+        text(t('Got it. How would you describe your health?', 'Entendido. ¿Cómo describiría su salud?'), true),
         options([
-          { value: 'yes', label: t('Yes', 'Sí') },
-          { value: 'no', label: 'No' },
+          { value: 'healthy', label: t('No major health issues', 'Sin problemas de salud importantes') },
+          { value: 'moderate', label: t('Some conditions (e.g., diabetes, high blood pressure)', 'Algunas condiciones (p. ej., diabetes, presión alta)') },
+          { value: 'serious', label: t('Serious conditions (e.g., on oxygen, hospice, recent cancer treatment)', 'Condiciones graves (p. ej., oxígeno, hospicio, tratamiento reciente de cáncer)') },
         ]),
       ];
-    case 'insurance':
+    case 'health_dq':
+      return [
+        text(
+          t(
+            "Thank you for sharing. With serious conditions, the plans we review online usually aren't the right fit.",
+            'Gracias por compartirlo. Con condiciones graves, los planes que revisamos en línea normalmente no son la mejor opción.',
+          ),
+          true,
+        ),
+        text(
+          t(
+            'A licensed agent can talk through other options with you by phone, at no cost.',
+            'Un agente licenciado puede revisar otras opciones con usted por teléfono, sin costo.',
+          ),
+        ),
+        { type: 'call', show: false, loading: true },
+      ];
+    case 'insurance_stage':
       return [
         text(t('What stage are you at with life insurance?', '¿En qué etapa está con su seguro de vida?'), true),
         options([
@@ -103,21 +130,24 @@ function buildStep(step: StepKey, t: T, isLead: boolean): ChatMsg[] {
           { value: 'no_coverage', label: t("I don't yet have any coverage", 'Todavía no tengo cobertura') },
         ]),
       ];
-    case 'amount':
+    case 'coverage_amount_range':
       return [
         text(t('How much coverage are you thinking about?', '¿Cuánta cobertura está considerando?'), true),
         options([
-          { value: '10000-30000', label: '$10,000 – $30,000' },
+          { value: '5000-15000', label: '$5,000 – $15,000' },
+          { value: '15000-30000', label: '$15,000 – $30,000' },
           { value: '30000-50000', label: '$30,000 – $50,000' },
-          { value: '50000+', label: '$50,000+' },
         ]),
       ];
-    case 'age':
+    case 'age_range':
       return [
-        text(t('Are you older than 55?', '¿Tiene más de 55 años?'), true),
+        text(t('And how old are you?', '¿Y qué edad tiene?'), true),
         options([
-          { value: 'yes', label: t('Yes', 'Sí') },
-          { value: 'no', label: 'No' },
+          { value: '50-59', label: '50–59' },
+          { value: '60-69', label: '60–69' },
+          { value: '70-79', label: '70–79' },
+          { value: '80_plus', label: '80+' },
+          { value: 'under_50', label: t('Under 50', 'Menos de 50') },
         ]),
       ];
     case 'qualified':
@@ -157,12 +187,12 @@ function buildStep(step: StepKey, t: T, isLead: boolean): ChatMsg[] {
 }
 
 const NEXT_STEP: Partial<Record<StepKey, StepKey>> = {
-  coverage: 'smoking',
-  smoking: 'medical',
-  medical: 'insurance',
-  insurance: 'amount',
-  amount: 'age',
-  age: 'qualified',
+  coverage_purpose: 'tobacco_use',
+  tobacco_use: 'health_tier',
+  health_tier: 'insurance_stage',
+  insurance_stage: 'coverage_amount_range',
+  coverage_amount_range: 'age_range',
+  age_range: 'qualified',
 };
 
 /* ── Helper ── */
@@ -175,7 +205,7 @@ function calcTypingDelay(s?: string) {
 
 /* ── Page component ── */
 export default function ChatFunnel() {
-  const { t, isLead, track, go } = useFe();
+  const { t, isLead, track, go, ready } = useFe();
 
   const LOADING_MESSAGES = [
     t('Getting things ready...', 'Preparando todo...'),
@@ -191,6 +221,8 @@ export default function ChatFunnel() {
   const nextId = useRef(1);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const answered = useRef<Set<number>>(new Set());
+  const stepShownAt = useRef<number>(Date.now());
+  const pendingView = useRef<StepKey | null>(null);
 
   const later = useCallback((fn: () => void, ms: number) => {
     timers.current.push(setTimeout(fn, ms));
@@ -234,9 +266,23 @@ export default function ChatFunnel() {
       const entry: ChatEntry = { id: nextId.current++, step, sender: 'agent', messages: buildStep(step, t, isLead) };
       setChat((prev) => [...prev, ...extra, entry]);
       reveal(entry);
+      stepShownAt.current = Date.now();
+      if ((QUESTION_STEPS as StepKey[]).includes(step)) pendingView.current = step;
     },
     [t, isLead, reveal],
   );
+
+  // One step_view per question, logged once the flags/params are ready.
+  useEffect(() => {
+    const step = pendingView.current;
+    if (!ready || !step) return;
+    pendingView.current = null;
+    track('step_view', {
+      step_number: QUESTION_STEPS.indexOf(step as QuestionStep) + 1,
+      step_key: step,
+      step_count: QUESTION_STEPS.length,
+    });
+  });
 
   // Page view on mount
   useEffect(() => {
@@ -252,7 +298,7 @@ export default function ChatFunnel() {
     const start = setTimeout(() => {
       clearInterval(iv);
       setLoading(false);
-      pushAgent('coverage');
+      pushAgent('coverage_purpose');
     }, 800 * LOADING_MESSAGES.length);
     return () => {
       clearInterval(iv);
@@ -278,11 +324,28 @@ export default function ChatFunnel() {
       messages: [{ type: 'text', text: opt.label, show: true, loading: false }],
     };
 
-    track('chat_answer', { page_label: 'chat', step: entry.step, answer: opt.value });
-    setAnswers((prev) => ({ ...prev, [entry.step as string]: opt.value }));
+    const step = entry.step as QuestionStep;
+    track('question_answer', {
+      page_label: 'chat',
+      step_number: QUESTION_STEPS.indexOf(step) + 1,
+      step_key: step,
+      answer: canonicalValue(step as CanonicalKey, opt.value),
+      answer_label: opt.label,
+      ms_on_step: Date.now() - stepShownAt.current,
+      step_count: QUESTION_STEPS.length,
+    });
+    setAnswers((prev) => ({ ...prev, [step]: opt.value }));
 
-    // Under 55 → the general lead page.
-    if (entry.step === 'age' && opt.value === 'no') {
+    // Serious health → the quiz's health DQ: a call option, no lead.
+    if (step === 'health_tier' && opt.value === 'serious') {
+      track('dq', { reason: 'high_risk_health', step_key: step, step_number: QUESTION_STEPS.indexOf(step) + 1 });
+      pushAgent('health_dq', [userEntry]);
+      return;
+    }
+
+    // Under 50 → the existing soft exit (the general lead page).
+    if (step === 'age_range' && opt.value === 'under_50') {
+      track('dq', { reason: 'under_50', step_key: step, step_number: QUESTION_STEPS.indexOf(step) + 1 });
       setChat((prev) => [...prev, userEntry]);
       later(() => go('lead'), 2000);
       return;
@@ -406,7 +469,7 @@ export default function ChatFunnel() {
                                 </div>
                               ) : msg.type === 'call' ? (
                                 <CallLink
-                                  placement="chat_qualified"
+                                  placement={entry.step === 'health_dq' ? 'chat_dq' : 'chat_qualified'}
                                   className="flex items-center justify-center gap-2 w-full text-sm font-bold text-fe-cta-foreground bg-fe-cta hover:bg-fe-cta/90 rounded-full py-2.5 px-5 transition-all hover:-translate-y-0.5 hover:shadow-md"
                                 >
                                   {(display) => (
@@ -446,10 +509,8 @@ export default function ChatFunnel() {
                 <div className="rounded-xl border border-fe-border bg-fe-background p-4 animate-fe-fade-in">
                   <LeadCapture
                     compact
-                    answers={{ funnel: 'chat', ...answers }}
-                    smoker={answers.smoking ?? null}
-                    coverageAmount={answers.amount}
-                    coveragePurpose={answers.coverage ?? null}
+                    answers={{ ...canonicalizeAnswers(answers) }}
+                    extra={{ funnel: 'chat' }}
                   />
                 </div>
               )}

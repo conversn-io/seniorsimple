@@ -446,7 +446,7 @@ export default function BurialChat() {
               {/* Lead mode: contact step inline, right under Sarah's last message. */}
               {isLead && qualifiedReady && (
                 <div className="rounded-xl border border-fe-border bg-fe-background p-4 animate-fe-fade-in">
-                  <LeadCapture compact answers={{ funnel: 'burial_chat', ...answers }} />
+                  <LeadCapture compact answers={answers} extra={{ funnel: 'burial_chat' }} />
                 </div>
               )}
               <div ref={bottomRef} />
