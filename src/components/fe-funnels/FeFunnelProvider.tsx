@@ -13,7 +13,9 @@ import { useRouter } from 'next/navigation';
 import {
   FE_FALLBACK_NUMBER,
   FE_RETREAVER,
+  askChecking as askCheckingFlag,
   fePath,
+  otpEnabled as otpEnabledFlag,
   type FeLocale,
   type FeMode,
 } from '@/lib/fe-funnels/config';
@@ -21,11 +23,13 @@ import {
   captureFeParams,
   feTrack,
   isTestVisit,
+  resolveFeVariant,
   resolveMode,
   withFeParams,
   type FeTrackContext,
   type FeTrackOptions,
 } from '@/lib/fe-funnels/client';
+import type { FeAssignment, FeVariant } from '@/lib/fe-funnels/schema';
 import { resolveTrackingNumber, type ResolvedNumber } from '@/lib/fe-gateway/retreaver';
 
 export interface FeDial {
@@ -44,6 +48,14 @@ interface FeContextValue {
   isLead: boolean;
   isTest: boolean;
   params: Record<string, string>;
+  /** WO-1890 split variant for this session (null outside the split). */
+  variant: FeVariant | null;
+  assignment: FeAssignment | null;
+  /** WO-1890 flags, URL overrides applied. False until params are read. */
+  otpOn: boolean;
+  askChecking: boolean;
+  /** True once the browser has read the URL params and flags. */
+  ready: boolean;
   dial: FeDial;
   /** EN/ES text picker. */
   t: <T>(en: T, es: T) => T;
@@ -84,14 +96,23 @@ export default function FeFunnelProvider({ slug, funnelType, locale, defaultMode
   const [params, setParams] = useState<Record<string, string>>({});
   const [ready, setReady] = useState(false);
   const [dial, setDial] = useState<FeDial>(FALLBACK_DIAL);
+  const [variantInfo, setVariantInfo] = useState<{ variant: FeVariant | null; assignment: FeAssignment | null }>({
+    variant: null,
+    assignment: null,
+  });
 
   useEffect(() => {
-    setParams(captureFeParams());
+    const p = captureFeParams();
+    setParams(p);
+    setVariantInfo(resolveFeVariant(slug, p));
     setReady(true);
-  }, []);
+  }, [slug]);
 
   const mode = resolveMode(params, defaultMode);
   const isTest = isTestVisit(params);
+  const otpOn = ready && otpEnabledFlag(params);
+  const askChecking = ready && askCheckingFlag(params);
+  const { variant, assignment } = variantInfo;
 
   // DNI — only worth a request when a call CTA can be shown.
   useEffect(() => {
@@ -117,8 +138,8 @@ export default function FeFunnelProvider({ slug, funnelType, locale, defaultMode
   }, [ready, params, slug, funnelType, mode]);
 
   const trackCtx: FeTrackContext = useMemo(
-    () => ({ slug: slug || 'root', funnelType, locale, mode, params, isTest }),
-    [slug, funnelType, locale, mode, params, isTest],
+    () => ({ slug: slug || 'root', funnelType, locale, mode, params, isTest, variant, assignment, otpEnabled: otpOn }),
+    [slug, funnelType, locale, mode, params, isTest, variant, assignment, otpOn],
   );
 
   // Queue events fired before params are captured, so the first page_view
@@ -166,6 +187,11 @@ export default function FeFunnelProvider({ slug, funnelType, locale, defaultMode
       isLead: mode === 'lead',
       isTest,
       params,
+      variant,
+      assignment,
+      otpOn,
+      askChecking,
+      ready,
       dial,
       t: <T,>(en: T, es: T) => (locale === 'es' ? es : en),
       href,
@@ -173,7 +199,7 @@ export default function FeFunnelProvider({ slug, funnelType, locale, defaultMode
       track,
       onCallClick,
     }),
-    [slug, funnelType, locale, mode, isTest, params, dial, href, go, track, onCallClick],
+    [slug, funnelType, locale, mode, isTest, params, variant, assignment, otpOn, askChecking, ready, dial, href, go, track, onCallClick],
   );
 
   return <FeContext.Provider value={value}>{children}</FeContext.Provider>;

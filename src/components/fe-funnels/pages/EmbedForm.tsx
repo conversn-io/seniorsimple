@@ -104,7 +104,8 @@ export default function EmbedForm() {
           {/* Form card */}
           <div className="bg-fe-card/95 backdrop-blur border border-fe-border rounded-2xl pt-3 pb-4 px-4 md:p-8 shadow-lg max-w-md mx-auto text-left">
             <LeadCapture
-              answers={{ form: 'coverage' }}
+              answers={{}}
+              extra={{ form: 'coverage' }}
               title={t('Get Your Free Quote', 'Obtenga Su Cotización Gratis')}
               subtitle={t(
                 'A licensed agent will review your options with you. No obligation.',

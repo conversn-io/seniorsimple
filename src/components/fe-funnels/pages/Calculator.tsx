@@ -262,9 +262,9 @@ export default function Calculator() {
           {isLead ? (
             <div id="calculator-lead-capture" className="bg-fe-card border border-fe-border rounded-2xl p-6 shadow-sm">
               <LeadCapture
-                answers={answers}
-                coverageAmount={total}
-                coveragePurpose="end_of_life"
+                answers={{ coverage_purpose: 'end_of_life' }}
+                extra={answers}
+                coverageNumber={total}
                 title={t('See coverage options for your estimate', 'Vea opciones de cobertura para su estimado')}
                 subtitle={t(
                   `A licensed agent can walk you through final expense options near ${fmt(total)} for your family. No medical exam for many plans — just a few health questions.º`,

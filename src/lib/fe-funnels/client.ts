@@ -9,6 +9,7 @@
  */
 
 import { FE_META_PIXEL_ID, FE_SITE_KEY, type FeMode } from './config';
+import { isFeVariant, type FeAssignment, type FeVariant } from './schema';
 
 /* ------------------------------------------------------------------ *
  * Inbound params — every query param on landing, kept for the session.
@@ -84,12 +85,19 @@ export function isTestVisit(params: Record<string, string>): boolean {
 
 const SESSION_KEY = 'fe_session_id';
 
+const SID_RE = /^fe_[a-z0-9]{6,12}_[a-z0-9]{6,12}$/;
+
 export function getFeSessionId(): string {
   if (typeof window === 'undefined') return 'ssr';
   try {
     const existing = window.sessionStorage.getItem(SESSION_KEY);
     if (existing) return existing;
-    const id = `fe_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    // WO-1890: /fe/start mints the session id so its variant_assigned row
+    // joins the funnel's own events.
+    const fromStart = new URLSearchParams(window.location.search).get('fe_sid') || '';
+    const id = SID_RE.test(fromStart)
+      ? fromStart
+      : `fe_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
     window.sessionStorage.setItem(SESSION_KEY, id);
     return id;
   } catch {
@@ -106,6 +114,57 @@ export function newEventId(prefix: string): string {
 }
 
 /* ------------------------------------------------------------------ *
+ * WO-1890 — split variant. Decided once per session, on the first /fe page:
+ *   1. /fe/start's redirect carries fe_variant + fe_assign;
+ *   2. else the variant this session already has;
+ *   3. else the entry route itself (/fe/lead, /fe/quote, /fe/chat) = direct.
+ * /fe/lead hands off to /fe/quote, so a "lead" visitor stays "lead" there.
+ * ------------------------------------------------------------------ */
+
+const VARIANT_KEY = 'fe_variant';
+
+export interface FeVariantInfo {
+  variant: FeVariant | null;
+  assignment: FeAssignment | null;
+}
+
+const ASSIGNMENTS: FeAssignment[] = ['random', 'cookie', 'override', 'direct'];
+
+export function resolveFeVariant(slug: string, params: Record<string, string>): FeVariantInfo {
+  if (typeof window === 'undefined') return { variant: null, assignment: null };
+  let stored: FeVariantInfo | null = null;
+  try {
+    const raw = window.sessionStorage.getItem(VARIANT_KEY);
+    stored = raw ? JSON.parse(raw) : null;
+  } catch {
+    stored = null;
+  }
+  const fromUrl = new URLSearchParams(window.location.search);
+  const urlVariant = fromUrl.get('fe_variant');
+  let info: FeVariantInfo;
+  if (isFeVariant(urlVariant)) {
+    const a = fromUrl.get('fe_assign') as FeAssignment;
+    info = { variant: urlVariant, assignment: ASSIGNMENTS.includes(a) ? a : 'override' };
+  } else if (stored && isFeVariant(stored.variant) && (!isFeVariant(slug) || slug === stored.variant)) {
+    // Sub-pages (quote/calculating, quote/thank-you) keep the session's
+    // variant; landing on another variant's entry page re-labels as direct.
+    info = stored;
+  } else if (isFeVariant(slug)) {
+    info = { variant: slug, assignment: 'direct' };
+  } else if (isFeVariant(params.fe_variant)) {
+    info = { variant: params.fe_variant, assignment: 'override' };
+  } else {
+    return { variant: null, assignment: null };
+  }
+  try {
+    window.sessionStorage.setItem(VARIANT_KEY, JSON.stringify(info));
+  } catch {
+    /* non-fatal */
+  }
+  return info;
+}
+
+/* ------------------------------------------------------------------ *
  * Ledger + Meta
  * ------------------------------------------------------------------ */
 
@@ -116,6 +175,10 @@ export interface FeTrackContext {
   mode: FeMode;
   params: Record<string, string>;
   isTest: boolean;
+  /** WO-1890 — on every row. */
+  variant: FeVariant | null;
+  assignment: FeAssignment | null;
+  otpEnabled: boolean;
 }
 
 export interface FeTrackOptions {
@@ -125,6 +188,17 @@ export interface FeTrackOptions {
   contact?: { email?: string; phone?: string; firstName?: string; lastName?: string; zipCode?: string };
   /** Reuse an event id (e.g. the Lead id the submit route also sends). */
   eventId?: string;
+}
+
+/** Meta custom event, browser only, /fe pixel only (LeadUnverified). */
+export function fireFePixelCustom(name: string, data: Record<string, unknown>, isTest: boolean): void {
+  if (isTest || typeof window === 'undefined') return;
+  try {
+    const fbq = (window as unknown as { fbq?: (...a: unknown[]) => void }).fbq;
+    if (typeof fbq === 'function') fbq('trackSingleCustom', FE_META_PIXEL_ID, name, data);
+  } catch {
+    /* never break the page */
+  }
 }
 
 function readCookie(name: string): string | null {
@@ -181,7 +255,7 @@ export function feTrack(
 
   try {
     window.dataLayer = window.dataLayer || [];
-    window.dataLayer.push({ event, fe_funnel_type: ctx.funnelType, fe_event_id: eventId, ...properties });
+    window.dataLayer.push({ event, fe_funnel_type: ctx.funnelType, fe_funnel_variant: ctx.variant, fe_event_id: eventId, ...properties });
   } catch {
     /* ditto */
   }
@@ -202,6 +276,9 @@ export function feTrack(
         locale: ctx.locale,
         mode: ctx.mode,
         isTest: ctx.isTest,
+        funnelVariant: ctx.variant,
+        assignment: ctx.assignment,
+        otpEnabled: ctx.otpEnabled,
         pageUrl: window.location.href,
         referrer: document.referrer || null,
         params: ctx.params,

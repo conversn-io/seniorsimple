@@ -28,6 +28,19 @@ export const FEX_TAGS = {
   test: 'fex-test',
   under50: 'fex-under-50',
   duplicate: 'fex-duplicate',
+  /** WO-1890: OTP variant — contact exists, no opportunity until verify. */
+  otpUnverified: 'fex-otp-unverified',
+} as const;
+
+/**
+ * WO-1890 fields PS-01 adds in GHL after deploy. They don't exist yet, so they
+ * are looked up by key at run time and skipped until they do — the upsert
+ * never fails on a missing field.
+ */
+export const FEX_NEW_FIELD_KEYS = {
+  healthTier: 'contact.fex__health_tier',
+  funnelVariant: 'contact.fex__funnel_variant',
+  otpVerified: 'contact.fex__otp_verified',
 } as const;
 
 // Contact custom field ids in this location (keys in comments). Ids are used
@@ -69,6 +82,14 @@ export interface FexGhlInput {
   receivedAtIso: string;
   tcpaConsent: string;
   tags: string[];
+  /** WO-1890 — default true. False for an OTP-pending lead (no routing). */
+  createOpportunity?: boolean;
+  /** WO-1890 — tags to take off first (e.g. fex-otp-unverified on verify). */
+  removeTags?: string[];
+  /** WO-1890 — canonical values for the new fields (sent once they exist). */
+  healthTier?: string | null;
+  funnelVariant?: string | null;
+  otpStatus?: string | null;
 }
 
 export interface FexGhlResult {
@@ -115,6 +136,25 @@ async function ghl(method: string, path: string, body?: unknown): Promise<{ ok: 
   }
 }
 
+let fieldKeyCache: { at: number; ids: Record<string, string> } | null = null;
+
+/** contact.<key> → field id for this location, cached 10 min. {} on failure. */
+async function fieldIdsByKey(): Promise<Record<string, string>> {
+  if (fieldKeyCache && Date.now() - fieldKeyCache.at < 10 * 60 * 1000) return fieldKeyCache.ids;
+  try {
+    const res = await ghl('GET', `/locations/${FEX_GHL_LOCATION_ID}/customFields?model=contact`);
+    if (!res.ok) return fieldKeyCache?.ids ?? {};
+    const ids: Record<string, string> = {};
+    for (const f of res.json?.customFields ?? []) {
+      if (f?.fieldKey && f?.id) ids[String(f.fieldKey)] = String(f.id);
+    }
+    fieldKeyCache = { at: Date.now(), ids };
+    return ids;
+  } catch {
+    return fieldKeyCache?.ids ?? {};
+  }
+}
+
 function field(id: string, value: unknown) {
   if (value === null || value === undefined || value === '') return null;
   return { id, field_value: value };
@@ -142,7 +182,21 @@ export async function syncFexLeadToGhl(input: FexGhlInput): Promise<FexGhlResult
     field(FIELD_IDS.leadSourceDetail, input.leadSourceDetail),
     field(FIELD_IDS.leadReceivedAt, input.receivedAtIso),
     field(FIELD_IDS.tcpaConsent, input.tcpaConsent),
-  ].filter(Boolean);
+  ].filter(Boolean) as Array<{ id: string; field_value: unknown }>;
+
+  const wantsNew = input.healthTier || input.funnelVariant || input.otpStatus;
+  if (wantsNew) {
+    const ids = await fieldIdsByKey();
+    const extra: Array<[string, unknown]> = [
+      [FEX_NEW_FIELD_KEYS.healthTier, input.healthTier],
+      [FEX_NEW_FIELD_KEYS.funnelVariant, input.funnelVariant],
+      [FEX_NEW_FIELD_KEYS.otpVerified, input.otpStatus],
+    ];
+    for (const [key, value] of extra) {
+      const f = ids[key] ? field(ids[key], value) : null;
+      if (f) customFields.push(f);
+    }
+  }
 
   const upsert = await ghl('POST', '/contacts/upsert', {
     locationId: FEX_GHL_LOCATION_ID,
@@ -165,13 +219,21 @@ export async function syncFexLeadToGhl(input: FexGhlInput): Promise<FexGhlResult
 
   // 2. Tags. Remove the submit tag first so GHL's "Tag Added" trigger fires
   //    again for a returning contact.
-  const del = await ghl('DELETE', `/contacts/${contactId}/tags`, { tags: [FEX_TAGS.submit] });
-  if (!del.ok) result.errors.push(`tag_remove_${del.status}`);
+  const toRemove = [...(input.tags.includes(FEX_TAGS.submit) ? [FEX_TAGS.submit] : []), ...(input.removeTags ?? [])];
+  if (toRemove.length) {
+    const del = await ghl('DELETE', `/contacts/${contactId}/tags`, { tags: toRemove });
+    if (!del.ok) result.errors.push(`tag_remove_${del.status}`);
+  }
   const add = await ghl('POST', `/contacts/${contactId}/tags`, { tags: input.tags });
   if (add.ok) result.tagsApplied = input.tags;
   else result.errors.push(`tag_add_${add.status}:${JSON.stringify(add.json).slice(0, 200)}`);
 
-  // 3. Opportunity — one per submit, including returning contacts.
+  // 3. Opportunity — one per submit, including returning contacts. An
+  //    OTP-pending lead gets none, so nothing routes to an agent.
+  if (input.createOpportunity === false) {
+    result.ok = !!result.contactId;
+    return result;
+  }
   const date = input.receivedAtIso.slice(0, 10);
   const opp = await ghl('POST', '/opportunities/', {
     locationId: FEX_GHL_LOCATION_ID,
