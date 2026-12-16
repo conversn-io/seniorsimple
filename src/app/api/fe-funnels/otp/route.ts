@@ -50,10 +50,21 @@ export const dynamic = 'force-dynamic';
 const MAX_ATTEMPTS = 3;
 const EDGE_TIMEOUT_MS = 8000;
 
-function edgeBase(): { url: string; key: string } | null {
+/**
+ * send-otp / verify-otp run with verify_jwt=false. The CRM project has its
+ * legacy (JWT) API keys disabled, and the gateway rejects a disabled key with
+ * 401, so only a new-style key (sb_publishable_ / sb_secret_) is forwarded.
+ */
+function edgeBase(): { url: string; headers: Record<string, string> } | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_QUIZ_URL || process.env.SUPABASE_QUIZ_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_QUIZ_ANON_KEY || process.env.SUPABASE_QUIZ_ANON_KEY;
-  return url && key ? { url, key } : null;
+  if (!url) return null;
+  const key = [
+    process.env.SUPABASE_QUIZ_PUBLISHABLE_KEY,
+    process.env.NEXT_PUBLIC_SUPABASE_QUIZ_PUBLISHABLE_KEY,
+    process.env.NEXT_PUBLIC_SUPABASE_QUIZ_ANON_KEY,
+    process.env.SUPABASE_QUIZ_ANON_KEY,
+  ].find((k) => k && k.startsWith('sb_'));
+  return { url, headers: key ? { apikey: key } : {} };
 }
 
 async function callEdge(fn: 'send-otp' | 'verify-otp', body: Record<string, unknown>) {
@@ -64,7 +75,7 @@ async function callEdge(fn: 'send-otp' | 'verify-otp', body: Record<string, unkn
   try {
     const res = await fetch(`${base.url}/functions/v1/${fn}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${base.key}` },
+      headers: { 'Content-Type': 'application/json', ...base.headers },
       body: JSON.stringify(body),
       signal: controller.signal,
     });
@@ -89,7 +100,7 @@ export async function GET() {
   const base = edgeBase();
   if (base) {
     // OPTIONS wakes the function host without sending an SMS.
-    fetch(`${base.url}/functions/v1/send-otp`, { method: 'OPTIONS', headers: { Authorization: `Bearer ${base.key}` } }).catch(
+    fetch(`${base.url}/functions/v1/send-otp`, { method: 'OPTIONS', headers: base.headers }).catch(
       () => {},
     );
   }
