@@ -145,7 +145,9 @@ export function resolveFeVariant(slug: string, params: Record<string, string>): 
   if (isFeVariant(urlVariant)) {
     const a = fromUrl.get('fe_assign') as FeAssignment;
     info = { variant: urlVariant, assignment: ASSIGNMENTS.includes(a) ? a : 'override' };
-  } else if (stored && isFeVariant(stored.variant)) {
+  } else if (stored && isFeVariant(stored.variant) && (!isFeVariant(slug) || slug === stored.variant)) {
+    // Sub-pages (quote/calculating, quote/thank-you) keep the session's
+    // variant; landing on another variant's entry page re-labels as direct.
     info = stored;
   } else if (isFeVariant(slug)) {
     info = { variant: slug, assignment: 'direct' };
