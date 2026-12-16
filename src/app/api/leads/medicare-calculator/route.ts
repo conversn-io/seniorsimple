@@ -3,6 +3,7 @@ import { callreadyQuizDb } from '@/lib/callready-quiz-db';
 import { createCorsResponse, handleCorsOptions } from '@/lib/cors-headers';
 import { formatPhoneForGHL, formatE164 } from '@/utils/phone-utils';
 import * as crypto from 'crypto';
+import { stateFromZip } from '@/lib/zip-to-state';
 
 // Medicare GHL Webhook URL - Use same webhook as other SeniorSimple funnels
 const MEDICARE_GHL_WEBHOOK_URL = process.env.NEXT_PUBLIC_GHL_WEBHOOK_SENIORSIMPLE || 
@@ -115,7 +116,9 @@ async function upsertLead(
   calculatorResults: any,
   utmParams: any,
   zipCode: string | null,
-  consentRecord: ConsentRecord
+  consentRecord: ConsentRecord,
+  // WO-1888: is_test, state and the SDS decision. Merged into the row last.
+  extraLeadFields: Record<string, any> = {}
 ) {
   // Generate session ID if not provided
   const finalSessionId = sessionId || crypto.randomUUID();
@@ -145,7 +148,9 @@ async function upsertLead(
     contact_id: contactId,
     session_id: finalSessionId,
     funnel_type: 'Medicare',
-    site_key: 'seniorsimple',
+    // WO-1888: one brand key for SeniorSimple. Rows before 2026-12-16 carry the
+    // bare 'seniorsimple'; filter on both when reading history.
+    site_key: 'seniorsimple.org',
     status: 'new',
     is_verified: true, // No OTP required for calculator leads
     // Identity has to live in the `contact` JSONB as well as the contacts FK,
@@ -182,9 +187,18 @@ async function upsertLead(
     jornaya_lead_id: consentRecord.jornayaLeadId,
     landing_page: consentRecord.landingPage,
     ip_address: consentRecord.ipAddress,
+    ...extraLeadFields,
   };
 
   if (existingLead?.id) {
+    // A session keeps its first SDS decision: a retry is not a repeat submitter.
+    if (existingLead.sds_disposition) {
+      leadData.sds_identity_id = existingLead.sds_identity_id;
+      leadData.sds_disposition = existingLead.sds_disposition;
+      leadData.is_duplicate = existingLead.is_duplicate;
+    }
+    if (existingLead.is_test) leadData.is_test = true;
+
     // Never let a re-submit that failed to capture a cert erase consent proof
     // we already hold for this lead. Consent itself is sticky for the same
     // reason — it was given once, under a disclosure we already recorded.
@@ -221,6 +235,26 @@ async function upsertLead(
   return newLead;
 }
 
+// WO-1888: SDS decision for the Medicare lane. Fail open: null on any error.
+async function medicareDedup(phone: string, email: string, sessionId: string | null) {
+  try {
+    const { data, error } = await callreadyQuizDb.rpc('sds_dedup_check', {
+      p_input: {
+        brand: 'seniorsimple.org',
+        funnel: 'Medicare',
+        phone: formatE164(phone),
+        email,
+        session_id: sessionId || null,
+      },
+    });
+    if (error) console.warn('[WO-1888] sds_dedup_check failed (treating as new):', error.message);
+    return error ? null : data;
+  } catch (e) {
+    console.warn('[WO-1888] sds_dedup_check threw (treating as new):', e);
+    return null;
+  }
+}
+
 export async function POST(request: NextRequest) {
   console.log('📝 Medicare Calculator Lead Submission API Called');
   
@@ -244,8 +278,18 @@ export async function POST(request: NextRequest) {
       consentTimestamp,
       trustedFormCertUrl,
       jornayaLeadId,
+      isTest: isTestFlag,
+      trackingParams,
       ...utmParams
     } = body;
+
+    // WO-1888: a test submit lands as is_test so it posts no Slack card, never
+    // bills and stays out of drought baselines (same contract as the FEX quiz).
+    const isTest =
+      isTestFlag === true ||
+      trackingParams?.test === '1' || trackingParams?.test === 'true' ||
+      utmParams?.test === '1' || utmParams?.test === 'true';
+    const zipState = stateFromZip(zipCode);
 
     if (!email || !phone) {
       return createCorsResponse({ error: 'Email and phone number are required' }, 400);
@@ -277,6 +321,32 @@ export async function POST(request: NextRequest) {
       console.warn('⚠️ Medicare lead has no TrustedForm certificate');
     }
 
+    // WO-1888: SDS decision. Policy for seniorsimple.org is accept: a repeat is
+    // tagged and still delivered. Fail open — a dedup outage must not drop a lead.
+    // Skipped when this session already has a row (it keeps its first decision).
+    let sds: any = null;
+    if (sessionId) {
+      const { data: prior } = await callreadyQuizDb
+        .from('leads')
+        .select('id')
+        .eq('contact_id', contact.id)
+        .eq('session_id', sessionId)
+        .maybeSingle();
+      if (!prior) sds = await medicareDedup(phone, email, sessionId);
+    } else {
+      sds = await medicareDedup(phone, email, sessionId);
+    }
+    const extraLeadFields: Record<string, any> = {
+      is_test: isTest,
+      state: zipState?.state || null,
+      state_name: zipState?.stateName || null,
+      ...(sds ? {
+        sds_identity_id: sds.identity_id || null,
+        sds_disposition: sds.disposition || null,
+        is_duplicate: sds.disposition === 'DUPLICATE' || sds.actions?.mark_duplicate === true,
+      } : {}),
+    };
+
     // Find or create lead
     console.log('📋 Upserting lead...');
     const lead = await upsertLead(
@@ -293,9 +363,22 @@ export async function POST(request: NextRequest) {
       calculatorResults,
       utmParams,
       zipCode || null,
-      consentRecord
+      consentRecord,
+      extraLeadFields
     );
     console.log('✅ Lead upserted:', lead.id);
+
+    if (sds?.scope_id && sds?.disposition !== 'DUPLICATE') {
+      try {
+        await callreadyQuizDb.rpc('sds_attach_lead', {
+          p_scope_id: sds.scope_id,
+          p_lead_id: lead.id,
+          p_disposition: sds.disposition,
+        });
+      } catch (e) {
+        console.warn('[WO-1888] sds_attach_lead failed (non-fatal):', e);
+      }
+    }
 
     // Prepare GHL webhook payload
     const formattedPhone = formatPhoneForGHL(phone);
