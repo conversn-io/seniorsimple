@@ -17,6 +17,8 @@ const ConditionalHeader = () => {
   // The `/bridge/*` funnel target was retired 2026-07-27; stale links now
   // redirect to `/lp/senior-benefits-2026` via vercel.json, so the /lp/
   // prefix guard covers post-redirect too.
+  // WO-1899: operator pages (/admin/*) render bare.
+  if (pathname?.startsWith('/admin')) return null;
   if (pathname?.startsWith('/lp/')) {
     return null;
   }

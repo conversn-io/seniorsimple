@@ -12,6 +12,9 @@
  *    BEFORE the redirect. Direct landings on /fe/<variant> log
  *    assignment=direct on their own events (client.ts).
  *  - noindex (X-Robots-Tag); a route handler, so never in the sitemap.
+ *  - WO-1899: bots (facebookexternalhit & co.) and prefetch/preview requests
+ *    are still redirected, but log no `variant_assigned` and get no cookie.
+ *    Real visitors' rows carry the UA and the Purpose headers.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -19,6 +22,7 @@ import { randomInt } from 'crypto';
 import { callreadyQuizDb } from '@/lib/callready-quiz-db';
 import { FE_SITE_KEY, fePath, type FeLocale } from '@/lib/fe-funnels/config';
 import { FE_VARIANTS, isFeVariant, type FeAssignment, type FeVariant } from '@/lib/fe-funnels/schema';
+import { isBotUserAgent, isPrefetch, purposeHeaders } from '@/lib/fe-funnels/bots';
 
 export const FE_VARIANT_COOKIE = 'fe_variant';
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 30;
@@ -81,8 +85,11 @@ export async function handleFeStart(req: NextRequest, locale: FeLocale): Promise
   const testParam = (params.test || '').toLowerCase();
   const isTest = testParam === '1' || testParam === 'true';
 
+  const userAgent = req.headers.get('user-agent') || '';
+  const nonHuman = isBotUserAgent(userAgent) || isPrefetch(req.headers);
+
   // Log before redirecting. Never blocks the visitor for long.
-  try {
+  if (!nonHuman) try {
     const insert = callreadyQuizDb.from('analytics_events').insert({
       event_name: 'variant_assigned',
       event_category: 'fe_funnel',
@@ -90,7 +97,7 @@ export async function handleFeStart(req: NextRequest, locale: FeLocale): Promise
       session_id: sid,
       page_url: url.toString().slice(0, 1000),
       referrer: (req.headers.get('referer') || '').slice(0, 500) || null,
-      user_agent: (req.headers.get('user-agent') || '').slice(0, 500) || null,
+      user_agent: userAgent.slice(0, 500) || null,
       utm_source: params.utm_source ?? null,
       utm_medium: params.utm_medium ?? null,
       utm_campaign: params.utm_campaign ?? null,
@@ -107,6 +114,8 @@ export async function handleFeStart(req: NextRequest, locale: FeLocale): Promise
         is_test: isTest,
         placement: params.placement ?? null,
         tracking_params: params,
+        user_agent: userAgent.slice(0, 300) || null,
+        request_purpose: purposeHeaders(req.headers),
       },
     });
     const timeout = new Promise<{ error: { message: string } }>((resolve) =>
@@ -128,7 +137,9 @@ export async function handleFeStart(req: NextRequest, locale: FeLocale): Promise
   dest.searchParams.set('fe_sid', sid);
 
   const res = NextResponse.redirect(dest, 307);
-  res.cookies.set(FE_VARIANT_COOKIE, variant, { maxAge: COOKIE_MAX_AGE, path: '/', sameSite: 'lax', secure: true });
+  if (!nonHuman) {
+    res.cookies.set(FE_VARIANT_COOKIE, variant, { maxAge: COOKIE_MAX_AGE, path: '/', sameSite: 'lax', secure: true });
+  }
   res.headers.set('X-Robots-Tag', 'noindex, nofollow');
   res.headers.set('Cache-Control', 'private, no-store');
   return res;
