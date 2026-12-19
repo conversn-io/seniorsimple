@@ -21,6 +21,8 @@ const ConditionalFooter = () => {
   // stale `/bridge/...` links redirect to `/lp/senior-benefits-2026` via
   // vercel.json — so if someone lands there, the /lp/ prefix guard below
   // still hides the site footer correctly.
+  // WO-1899: operator pages (/admin/*) render bare.
+  if (pathname?.startsWith('/admin')) return null;
   if (pathname?.startsWith('/lp/')) {
     return null;
   }
