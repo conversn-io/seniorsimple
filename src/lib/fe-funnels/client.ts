@@ -240,6 +240,17 @@ export function fireFePixel(
  * One analytics_events row (+ the server half of a Meta event when asked).
  * Uses keepalive so a tel: handoff on iOS can't cancel it.
  */
+/** Screen size + in-app-browser flag on every page_view (WO-1914), so the
+ *  contact step can be cut by small screens and Meta in-app browsers. */
+const IN_APP_UA = /FBAN|FBAV|Instagram|Barcelona/i;
+function pageViewDevice(): Record<string, unknown> {
+  return {
+    viewport_w: window.innerWidth,
+    viewport_h: window.innerHeight,
+    in_app: IN_APP_UA.test(navigator.userAgent || ''),
+  };
+}
+
 export function feTrack(
   ctx: FeTrackContext,
   event: string,
@@ -248,6 +259,7 @@ export function feTrack(
 ): string {
   const eventId = opts.eventId || newEventId(event);
   if (typeof window === 'undefined') return eventId;
+  if (event === 'page_view') properties = { ...pageViewDevice(), ...properties };
 
   if (opts.meta) {
     fireFePixel(opts.meta, eventId, { content_name: ctx.funnelType, content_category: 'final_expense' }, ctx.isTest);
