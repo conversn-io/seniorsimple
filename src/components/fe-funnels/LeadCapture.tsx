@@ -110,6 +110,8 @@ export default function LeadCapture(props: LeadCaptureProps) {
   const checkedValue = useRef<Partial<Record<FieldName, string>>>({});
   const lastInput = useRef<Partial<Record<FieldName, number>>>({});
   const autofillReported = useRef(false);
+  // First focus per field (WO-1914): separates "never tapped" from "tapped and quit".
+  const focused = useRef<Set<FieldName>>(new Set());
 
   // OTP variant state
   const [otpStage, setOtpStage] = useState(false);
@@ -487,6 +489,12 @@ export default function LeadCapture(props: LeadCaptureProps) {
       value: values[f],
       onChange: (e: React.ChangeEvent<HTMLInputElement>) => setValue(f, e.target.value),
       onBlur: () => onBlur(f),
+      onFocus: () => {
+        if (f === 'phone' && fe.otpOn) prewarm();
+        if (focused.current.has(f)) return;
+        focused.current.add(f);
+        fe.track('contact_field_focus', { step_key: 'contact', field: f });
+      },
       'aria-invalid': !!err,
       'aria-describedby': err ? `fe-${f}-msg` : undefined,
       className: `h-12 text-base rounded-xl ${err ? 'border-fe-destructive' : ''}`,
@@ -592,9 +600,6 @@ export default function LeadCapture(props: LeadCaptureProps) {
           inputMode="tel"
           autoComplete="tel-national"
           placeholder="(555) 555-5555"
-          onFocus={() => {
-            if (fe.otpOn) prewarm();
-          }}
           {...fieldProps('phone')}
         />
         {msg('phone')}

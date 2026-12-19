@@ -218,6 +218,8 @@ export default function ChatFunnel() {
   const [chat, setChat] = useState<ChatEntry[]>([]);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const bottomRef = useRef<HTMLDivElement>(null);
+  const formRef = useRef<HTMLDivElement>(null);
+  const formScrolled = useRef(false);
   const nextId = useRef(1);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const answered = useRef<Set<number>>(new Set());
@@ -307,11 +309,31 @@ export default function ChatFunnel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Auto-scroll on chat changes
+  const qualifiedReady = chat.some((e) => e.step === 'qualified' && e.messages.every((m) => !m.loading));
+  const showForm = isLead && qualifiedReady;
+
+  // Auto-scroll on chat changes, until the contact form is up. After that
+  // nothing moves the page, so typing or opening the keyboard can't jump it.
   useEffect(() => {
+    if (showForm) return;
     const id = setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }), 120);
     return () => clearTimeout(id);
-  }, [chat]);
+  }, [chat, showForm]);
+
+  // When the form appears, bring its top (not its bottom) into view, ~16px
+  // below the screen edge. Scrolling to the bottom hid the name/ZIP fields
+  // above a 560px in-app-browser screen (WO-1914).
+  useEffect(() => {
+    if (!showForm || formScrolled.current) return;
+    const id = setTimeout(() => {
+      const el = formRef.current;
+      if (!el) return;
+      formScrolled.current = true;
+      const top = el.getBoundingClientRect().top + window.scrollY - 16;
+      window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+    }, 120);
+    return () => clearTimeout(id);
+  }, [showForm]);
 
   /* Handle an answer button */
   function handleAnswer(entry: ChatEntry, opt: ChatOption) {
@@ -359,8 +381,6 @@ export default function ChatFunnel() {
     if (next === 'qualified') track('chat_qualified', { page_label: 'chat' });
     pushAgent(next, [userEntry]);
   }
-
-  const qualifiedReady = chat.some((e) => e.step === 'qualified' && e.messages.every((m) => !m.loading));
 
   return (
     <div className="min-h-screen bg-fe-background text-fe-foreground flex flex-col">
@@ -505,10 +525,11 @@ export default function ChatFunnel() {
               ))}
 
               {/* Lead mode: contact step inline, right under Sarah's last message. */}
-              {isLead && qualifiedReady && (
-                <div className="rounded-xl border border-fe-border bg-fe-background p-4 animate-fe-fade-in">
+              {showForm && (
+                <div ref={formRef} className="rounded-xl border border-fe-border bg-fe-background p-4 animate-fe-fade-in">
                   <LeadCapture
                     compact
+                    title={t('Last step: where should we send your options?', 'Último paso: ¿a dónde enviamos sus opciones?')}
                     answers={{ ...canonicalizeAnswers(answers) }}
                     extra={{ funnel: 'chat' }}
                   />
